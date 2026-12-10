@@ -23,14 +23,14 @@ class SecretaryTaskTool(
     private fun clientChatId(memoryId: String): String = SecretaryChatIds.clientChatIdFromMemory(memoryId)
 
     @Tool("List alle oppgaver for denne samtalen som JSON.")
-    fun listSecretaryTasks(@ToolMemoryId memoryId: String): String {
-        val tasks = taskService.listTasks(clientChatId(memoryId))
+    fun listSecretaryTasks(@ToolMemoryId memoryId: String, parameters: InvocationParameters): String {
+        val tasks = taskService.listTasks(clientChatId(memoryId), userId(parameters))
         return json.writeValueAsString(tasks.map { it.toView() })
     }
 
     @Tool("Oppsummer todo-listen som lesbar tekst for brukeren.")
-    fun summarizeSecretaryTaskList(@ToolMemoryId memoryId: String): String =
-        taskService.summarizeList(clientChatId(memoryId))
+    fun summarizeSecretaryTaskList(@ToolMemoryId memoryId: String, parameters: InvocationParameters): String =
+        taskService.summarizeList(clientChatId(memoryId), userId(parameters))
 
     @Tool("Opprett en ny oppgave. status settes til proposed. assignedAgentId er valgfritt (research|delivery|github|coach|tech|calendar).")
     fun createSecretaryTask(

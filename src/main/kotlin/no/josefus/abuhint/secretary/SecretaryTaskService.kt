@@ -21,10 +21,6 @@ class SecretaryTaskService(
     }
 
     @Transactional(readOnly = true)
-    fun listTasks(clientChatId: String): List<SecretaryTaskEntity> =
-        taskRepository.findAllByChatIdOrderBySortOrderAsc(clientChatId)
-
-    @Transactional(readOnly = true)
     fun listTasks(clientChatId: String, userId: String): List<SecretaryTaskEntity> =
         taskRepository.findAllByChatIdAndUserIdOrderBySortOrderAsc(clientChatId, userId)
 
@@ -143,8 +139,8 @@ class SecretaryTaskService(
         publishTaskEvent("task.failed", taskRepository.save(current))
     }
 
-    fun summarizeList(clientChatId: String): String {
-        val tasks = taskRepository.findAllByChatIdOrderBySortOrderAsc(clientChatId)
+    fun summarizeList(clientChatId: String, userId: String): String {
+        val tasks = listTasks(clientChatId, userId)
         if (tasks.isEmpty()) return "Ingen oppgaver i listen."
         return tasks.joinToString("\n") { t ->
             "- [${t.status}] ${t.title} (id=${t.id}, agent=${t.assignedAgentId ?: "-"})"
