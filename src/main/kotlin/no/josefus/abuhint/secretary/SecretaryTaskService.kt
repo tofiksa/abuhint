@@ -2,23 +2,47 @@ package no.josefus.abuhint.secretary
 
 import no.josefus.abuhint.agent.AgentRegistry
 import no.josefus.abuhint.service.TokenUsageContext
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeoutException
 
+data class DelegationOutcome(
+    val task: SecretaryTaskEntity,
+    val backgrounded: Boolean = false,
+)
+
+/**
+ * Livssyklusen til en sekretæroppgave. Alle statusoverganger, claims, transaksjoner,
+ * consent-gaten og hendelsene skjer her – da kan ingen kaller glemme en regel eller ta dem i feil rekkefølge.
+ */
 @Service
 class SecretaryTaskService(
     private val taskRepository: SecretaryTaskRepository,
-    private val delegationService: SecretaryDelegationService,
+    private val executionRepository: TaskExecutionRepository,
+    private val workerExecutionService: WorkerExecutionService,
     private val agentRegistry: AgentRegistry,
     private val eventPublisher: ApplicationEventPublisher,
+    private val properties: SecretaryDelegationProperties,
+    @param:Qualifier("secretaryWorkerExecutor") private val workerExecutor: Executor,
+    platformTransactionManager: PlatformTransactionManager,
 ) {
 
-    private fun publishTaskEvent(type: String, entity: SecretaryTaskEntity) {
-        eventPublisher.publishEvent(SecretaryTaskEvent.from(type, entity))
-    }
+    private val log = LoggerFactory.getLogger(SecretaryTaskService::class.java)
+    private val transactionTemplate = TransactionTemplate(platformTransactionManager)
 
     @Transactional(readOnly = true)
     fun listTasks(clientChatId: String, userId: String): List<SecretaryTaskEntity> =
@@ -27,6 +51,14 @@ class SecretaryTaskService(
     @Transactional(readOnly = true)
     fun getTask(taskId: UUID, userId: String): SecretaryTaskEntity? =
         taskRepository.findByIdAndUserId(taskId, userId)
+
+    fun summarizeList(clientChatId: String, userId: String): String {
+        val tasks = listTasks(clientChatId, userId)
+        if (tasks.isEmpty()) return "Ingen oppgaver i listen."
+        return tasks.joinToString("\n") { t ->
+            "- [${t.status}] ${t.title} (id=${t.id}, agent=${t.assignedAgentId ?: "-"})"
+        }
+    }
 
     @Transactional
     fun createTask(
@@ -105,6 +137,10 @@ class SecretaryTaskService(
         return saved
     }
 
+    /**
+     * Starter workeren og venter kort på svar. Er workeren ikke ferdig innen [SecretaryDelegationProperties.syncWaitMs],
+     * fortsetter den i bakgrunnen og sekretæren følger opp når den er ferdig.
+     */
     fun delegateTask(taskId: UUID, userId: String, baseContext: TokenUsageContext): DelegationOutcome {
         val task = taskRepository.findByIdAndUserId(taskId, userId)
             ?: throw IllegalArgumentException("Task not found")
@@ -114,22 +150,160 @@ class SecretaryTaskService(
 
         val now = Instant.now()
         if (taskRepository.markDelegatedIfIdle(task.id, now) == 0) {
-            // Another call already owns this task (delegated or running); do not start a second worker.
+            // Et annet kall eier allerede oppgaven (delegated eller running); ikke start en worker til.
             val current = taskRepository.findByIdAndUserId(taskId, userId) ?: task
             return DelegationOutcome(current, backgrounded = true)
         }
         task.status = SecretaryTaskStatus.delegated
         task.updatedAt = now
 
-        return try {
-            delegationService.delegate(task, userId, baseContext)
+        val execution = try {
+            startExecution(task, userId, agentId)
         } catch (e: Exception) {
             releaseStuckDelegation(task.id, e)
+            throw e
+        } ?: return DelegationOutcome(reloadTask(task.id))
+
+        val future = launch(task, execution, baseContext)
+        return try {
+            future.get(properties.syncWaitMs, MILLISECONDS)
+            DelegationOutcome(reloadTask(task.id))
+        } catch (_: TimeoutException) {
+            // Sekretæren har allerede svart med en kort bekreftelse; la den levere resultatet selv.
+            // Asynkront, så oppfølgingens LLM-kall aldri kjører på tidsavbrudd-tråden til CompletableFuture.
+            future.whenCompleteAsync(
+                { _, _ -> eventPublisher.publishEvent(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext)) },
+                workerExecutor,
+            )
+            DelegationOutcome(reloadTask(task.id), backgrounded = true)
+        } catch (e: ExecutionException) {
+            // Står oppgaven fortsatt som running, klarte ikke complete() å lagre feilen – da må kalleren få vite det.
+            val fresh = reloadTask(task.id)
+            if (fresh.status == SecretaryTaskStatus.running) throw e
+            DelegationOutcome(fresh)
+        }
+    }
+
+    /** Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger. */
+    @EventListener(ApplicationReadyEvent::class)
+    @Transactional
+    fun recoverInterruptedWork() {
+        val now = Instant.now()
+
+        val staleTasks = taskRepository.findAllByStatusIn(STALE_TASK_STATUSES)
+        staleTasks.forEach { task ->
+            task.status = SecretaryTaskStatus.failed
+            task.errorMessage = RECOVERY_ERROR_MESSAGE
+            task.updatedAt = now
+        }
+        taskRepository.saveAll(staleTasks)
+
+        val staleExecutions = executionRepository.findAllByStatus(TaskExecutionStatus.running)
+        staleExecutions.forEach { finishExecution(it, result = null, error = RECOVERY_ERROR_MESSAGE) }
+
+        if (staleTasks.isNotEmpty() || staleExecutions.isNotEmpty()) {
+            log.info(
+                "Marked {} secretary task(s) and {} task execution(s) as failed after service restart",
+                staleTasks.size,
+                staleExecutions.size,
+            )
+        }
+    }
+
+    /** Returnerer null når consent-gaten stopper oppgaven. Kort transaksjon, så workeren aldri kjører inne i en. */
+    private fun startExecution(task: SecretaryTaskEntity, userId: String, agentId: String): TaskExecutionEntity? =
+        transactionTemplate.execute {
+            if (!mayExecute(task)) {
+                task.status = SecretaryTaskStatus.waiting_for_confirmation
+                task.updatedAt = Instant.now()
+                publishTaskEvent("task.needs_confirmation", taskRepository.save(task))
+                return@execute null
+            }
+
+            val brief = task.delegatedBrief?.trim()?.takeIf { it.isNotBlank() }
+                ?: task.description?.trim()?.takeIf { it.isNotBlank() }
+                ?: task.title
+            val execution = executionRepository.save(
+                TaskExecutionEntity(
+                    taskId = task.id,
+                    agentId = agentId,
+                    userId = userId,
+                    chatId = task.chatId,
+                    brief = brief,
+                    status = TaskExecutionStatus.running,
+                ),
+            )
+            task.status = SecretaryTaskStatus.running
+            task.updatedAt = Instant.now()
+            publishTaskEvent("task.running", taskRepository.save(task))
+            execution
+        }
+
+    /** Oppgaver mot eksterne systemer som krever bekreftelse, stoppes til brukeren har bekreftet. */
+    private fun mayExecute(task: SecretaryTaskEntity): Boolean {
+        val descriptor = task.assignedAgentId?.let { agentRegistry.get(it) } ?: return true
+        if (!descriptor.mutatesExternally || !task.requiresConfirmation) return true
+        return task.status != SecretaryTaskStatus.waiting_for_confirmation
+    }
+
+    private fun launch(
+        task: SecretaryTaskEntity,
+        execution: TaskExecutionEntity,
+        baseContext: TokenUsageContext,
+    ): CompletableFuture<String> {
+        val workerContext = baseContext.copy(
+            taskId = task.id.toString(),
+            workerAgent = execution.agentId.uppercase(),
+            parentAgent = "SECRETARY",
+        )
+        return CompletableFuture.supplyAsync(
+            { workerExecutionService.run(execution.agentId, task.id, execution.brief, execution.userId, workerContext) },
+            workerExecutor,
+        )
+            .orTimeout(properties.workerTimeoutMs, MILLISECONDS)
+            .whenComplete { result, error -> complete(task.id, execution.id, result, error) }
+    }
+
+    private fun complete(taskId: UUID, executionId: UUID, result: String?, throwable: Throwable?) {
+        val error = throwable?.rootCause()
+        if (error != null) {
+            log.error("Delegation failed for task {}", taskId, error)
+        }
+        val errorMessage = when (error) {
+            null -> null
+            is TimeoutException -> "Worker brukte for lang tid"
+            else -> error.message ?: "Unknown error"
+        }
+        try {
+            val saved = transactionTemplate.execute {
+                val task = reloadTask(taskId)
+                // Et sent svar etter tidsavbrudd skal ikke overskrive at oppgaven allerede feilet.
+                if (task.status != SecretaryTaskStatus.running) return@execute null
+                if (errorMessage != null) {
+                    task.status = SecretaryTaskStatus.failed
+                    task.errorMessage = errorMessage
+                } else {
+                    task.status = SecretaryTaskStatus.done
+                    task.resultSummary = checkNotNull(result).trim()
+                    task.errorMessage = null
+                }
+                task.updatedAt = Instant.now()
+                val execution = executionRepository.findById(executionId)
+                    .orElseThrow { IllegalStateException("Execution not found: $executionId") }
+                finishExecution(execution, result, errorMessage)
+                taskRepository.save(task)
+            }
+            // Publiseres etter commit, så lyttere aldri ser en status som rulles tilbake.
+            if (saved != null) {
+                publishTaskEvent(if (errorMessage != null) "task.failed" else "task.done", saved)
+            }
+        } catch (e: Exception) {
+            log.error("Could not complete delegation for task {}", taskId, e)
             throw e
         }
     }
 
-    /** Prevents a task from staying `delegated` forever (which would block re-delegation) when delegate fails early. */
+    /** Hindrer at en oppgave blir stående som `delegated` for alltid (og blokkerer ny delegering) når oppstarten feiler. */
     private fun releaseStuckDelegation(taskId: UUID, error: Exception) {
         val current = taskRepository.findById(taskId).orElse(null) ?: return
         if (current.status != SecretaryTaskStatus.delegated) return
@@ -139,11 +313,42 @@ class SecretaryTaskService(
         publishTaskEvent("task.failed", taskRepository.save(current))
     }
 
-    fun summarizeList(clientChatId: String, userId: String): String {
-        val tasks = listTasks(clientChatId, userId)
-        if (tasks.isEmpty()) return "Ingen oppgaver i listen."
-        return tasks.joinToString("\n") { t ->
-            "- [${t.status}] ${t.title} (id=${t.id}, agent=${t.assignedAgentId ?: "-"})"
+    private fun finishExecution(execution: TaskExecutionEntity, result: String?, error: String?) {
+        val completedAt = Instant.now()
+        execution.completedAt = completedAt
+        execution.durationMs = completedAt.toEpochMilli() - execution.startedAt.toEpochMilli()
+        if (error != null) {
+            execution.status = TaskExecutionStatus.failed
+            execution.errorMessage = error
+        } else {
+            execution.status = TaskExecutionStatus.done
+            execution.resultSummary = result?.take(4000)
         }
+        executionRepository.save(execution)
+    }
+
+    private fun publishTaskEvent(type: String, entity: SecretaryTaskEntity) {
+        eventPublisher.publishEvent(SecretaryTaskEvent.from(type, entity))
+    }
+
+    private fun reloadTask(taskId: UUID): SecretaryTaskEntity =
+        taskRepository.findById(taskId)
+            .orElseThrow { IllegalArgumentException("Task not found: $taskId") }
+
+    private fun Throwable.rootCause(): Throwable {
+        var current = this
+        while ((current is ExecutionException || current is CompletionException) && current.cause != null) {
+            current = current.cause!!
+        }
+        return current
+    }
+
+    companion object {
+        const val RECOVERY_ERROR_MESSAGE = "Avbrutt pga. omstart av tjenesten"
+
+        private val STALE_TASK_STATUSES = listOf(
+            SecretaryTaskStatus.running,
+            SecretaryTaskStatus.delegated,
+        )
     }
 }

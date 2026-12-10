@@ -38,14 +38,6 @@ class SecretaryTaskRepositoryTest {
         assertEquals(1, repository.markDelegatedIfIdle(done.id, Instant.now()))
     }
 
-    @Test fun `markRunningIfNotRunning transitions delegated task once`() {
-        val task = repository.save(task(SecretaryTaskStatus.delegated))
-        entityManager.flush()
-
-        assertEquals(1, repository.markRunningIfNotRunning(task.id, Instant.now()))
-        assertEquals(0, repository.markRunningIfNotRunning(task.id, Instant.now()))
-    }
-
     private fun task(status: SecretaryTaskStatus) = SecretaryTaskEntity(
         userId = "u1",
         chatId = "chat-a",

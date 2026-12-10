@@ -13,7 +13,7 @@ fun interface DelegatedAgentRunner {
 }
 
 /**
- * Placeholder bean — returns null so [SecretaryDelegationService] always uses [WorkerExecutionService].
+ * Placeholder bean — returns null so [WorkerExecutionService] always uses its built-in workers.
  */
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE)
