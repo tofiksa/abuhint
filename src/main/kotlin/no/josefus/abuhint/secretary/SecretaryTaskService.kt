@@ -147,6 +147,8 @@ class SecretaryTaskService(
         val agentId = task.assignedAgentId
         require(!agentId.isNullOrBlank()) { "assign agent before delegate" }
         agentRegistry.require(agentId)
+        // Leses før claimen, som alltid setter status til delegated.
+        val confirmedByUser = task.status == SecretaryTaskStatus.waiting_for_confirmation
 
         val now = Instant.now()
         if (taskRepository.markDelegatedIfIdle(task.id, now) == 0) {
@@ -158,7 +160,7 @@ class SecretaryTaskService(
         task.updatedAt = now
 
         val execution = try {
-            startExecution(task, userId, agentId)
+            startExecution(task, userId, agentId, confirmedByUser)
         } catch (e: Exception) {
             releaseStuckDelegation(task.id, e)
             throw e
@@ -211,9 +213,14 @@ class SecretaryTaskService(
     }
 
     /** Returnerer null når consent-gaten stopper oppgaven. Kort transaksjon, så workeren aldri kjører inne i en. */
-    private fun startExecution(task: SecretaryTaskEntity, userId: String, agentId: String): TaskExecutionEntity? =
+    private fun startExecution(
+        task: SecretaryTaskEntity,
+        userId: String,
+        agentId: String,
+        confirmedByUser: Boolean,
+    ): TaskExecutionEntity? =
         transactionTemplate.execute {
-            if (!mayExecute(task)) {
+            if (needsConfirmation(task) && !confirmedByUser) {
                 task.status = SecretaryTaskStatus.waiting_for_confirmation
                 task.updatedAt = Instant.now()
                 publishTaskEvent("task.needs_confirmation", taskRepository.save(task))
@@ -239,11 +246,10 @@ class SecretaryTaskService(
             execution
         }
 
-    /** Oppgaver mot eksterne systemer som krever bekreftelse, stoppes til brukeren har bekreftet. */
-    private fun mayExecute(task: SecretaryTaskEntity): Boolean {
-        val descriptor = task.assignedAgentId?.let { agentRegistry.get(it) } ?: return true
-        if (!descriptor.mutatesExternally || !task.requiresConfirmation) return true
-        return task.status != SecretaryTaskStatus.waiting_for_confirmation
+    /** Oppgaver som endrer eksterne systemer, kan kreve at brukeren bekrefter før workeren starter. */
+    private fun needsConfirmation(task: SecretaryTaskEntity): Boolean {
+        val descriptor = task.assignedAgentId?.let { agentRegistry.get(it) } ?: return false
+        return descriptor.mutatesExternally && task.requiresConfirmation
     }
 
     private fun launch(

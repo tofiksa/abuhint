@@ -224,6 +224,34 @@ class SecretaryTaskServiceTest {
     }
 
     @Test
+    fun `task requiring confirmation waits for the user on first delegation`() {
+        val task = saveTask(assignedAgentId = AgentRegistry.IDs.DELIVERY, requiresConfirmation = true)
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertEquals(SecretaryTaskStatus.waiting_for_confirmation, outcome.task.status)
+        assertEquals(SecretaryTaskStatus.waiting_for_confirmation, taskRepository.findById(task.id).orElseThrow().status)
+        assertEquals(listOf("task.needs_confirmation"), taskEventTypes())
+        verify(worker, times(0)).run(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `confirmed task runs when delegated again`() {
+        // Roadmapen: et nytt delegateSecretaryTask-kall etter brukerens ja er bekreftelsen.
+        val task = saveTask(
+            status = SecretaryTaskStatus.waiting_for_confirmation,
+            assignedAgentId = AgentRegistry.IDs.DELIVERY,
+            requiresConfirmation = true,
+        )
+        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("levert")
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertEquals(SecretaryTaskStatus.done, outcome.task.status)
+        assertEquals(listOf("task.running", "task.done"), taskEventTypes())
+    }
+
+    @Test
     fun `application ready recovery marks running task and execution failed`() {
         val task = saveTask(status = SecretaryTaskStatus.running)
         val execution = executionRepository.save(
