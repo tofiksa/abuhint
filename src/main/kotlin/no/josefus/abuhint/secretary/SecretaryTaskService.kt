@@ -107,6 +107,9 @@ class SecretaryTaskService(
         requiresConfirmation: Boolean?,
         acceptanceCriteria: String?,
     ): SecretaryTaskEntity {
+        require(status == null || status in PLANNING_STATUSES) {
+            "Status $status settes av delegeringen, ikke direkte. Lov: ${PLANNING_STATUSES.joinToString("|")}"
+        }
         val task = taskRepository.findByIdAndUserId(taskId, userId)
             ?: throw IllegalArgumentException("Task not found or access denied")
         status?.let { task.status = it }
@@ -351,6 +354,13 @@ class SecretaryTaskService(
 
     companion object {
         const val RECOVERY_ERROR_MESSAGE = "Avbrutt pga. omstart av tjenesten"
+
+        /** Statuser sekretæren kan sette selv mens den planlegger. Resten styres av livssyklusen. */
+        private val PLANNING_STATUSES = setOf(
+            SecretaryTaskStatus.proposed,
+            SecretaryTaskStatus.blocked,
+            SecretaryTaskStatus.ready,
+        )
 
         private val STALE_TASK_STATUSES = listOf(
             SecretaryTaskStatus.running,

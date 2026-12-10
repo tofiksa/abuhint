@@ -54,7 +54,7 @@ class SecretaryTaskTool(
         return json.writeValueAsString(created.toView())
     }
 
-    @Tool("Oppdater en oppgave. taskId er UUID. status kan være proposed|blocked|ready|delegated|waiting_for_confirmation|running|done|failed.")
+    @Tool("Oppdater en oppgave. taskId er UUID. status kan være proposed|blocked|ready; resten settes av delegateSecretaryTask og markSecretaryTaskDone.")
     fun updateSecretaryTask(
         @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,

@@ -252,6 +252,37 @@ class SecretaryTaskServiceTest {
     }
 
     @Test
+    fun `updateTask refuses statuses that only the lifecycle may set`() {
+        // Ellers kunne modellen hoppe over claimen eller late som brukeren har bekreftet.
+        val task = saveTask()
+        val lifecycleStatuses = listOf(
+            SecretaryTaskStatus.delegated,
+            SecretaryTaskStatus.waiting_for_confirmation,
+            SecretaryTaskStatus.running,
+            SecretaryTaskStatus.done,
+            SecretaryTaskStatus.failed,
+        )
+
+        lifecycleStatuses.forEach { status ->
+            assertThrows<IllegalArgumentException> {
+                service().updateTask(task.id, "u1", status, null, null, null, null, null, null)
+            }
+        }
+
+        assertEquals(SecretaryTaskStatus.ready, taskRepository.findById(task.id).orElseThrow().status)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `updateTask lets the secretary plan with proposed, blocked and ready`() {
+        val task = saveTask()
+
+        listOf(SecretaryTaskStatus.blocked, SecretaryTaskStatus.proposed, SecretaryTaskStatus.ready).forEach { status ->
+            assertEquals(status, service().updateTask(task.id, "u1", status, null, null, null, null, null, null).status)
+        }
+    }
+
+    @Test
     fun `application ready recovery marks running task and execution failed`() {
         val task = saveTask(status = SecretaryTaskStatus.running)
         val execution = executionRepository.save(
