@@ -1,0 +1,376 @@
+package no.josefus.abuhint.secretary
+
+import no.josefus.abuhint.agent.AgentRegistry
+import no.josefus.abuhint.service.TokenUsageContext
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.test.context.TestPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Tester livssyklusen gjennom interfacet til [SecretaryTaskService] mot en ekte H2-database.
+ * Bare workeren er mocket, siden den kaller eksterne LLM-er.
+ */
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@TestPropertySource(properties = [
+    "spring.datasource.url=jdbc:h2:mem:secretary_task_service_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;INIT=CREATE DOMAIN IF NOT EXISTS TIMESTAMPTZ AS TIMESTAMP WITH TIME ZONE",
+    "spring.datasource.username=sa", "spring.datasource.password=", "spring.datasource.driver-class-name=org.h2.Driver",
+])
+// Ingen testtransaksjon: workeren kjører på egne tråder og må se det som er committet.
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class SecretaryTaskServiceTest {
+
+    @Autowired lateinit var taskRepository: SecretaryTaskRepository
+    @Autowired lateinit var executionRepository: TaskExecutionRepository
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
+
+    private val worker = mock<WorkerExecutionService>()
+    private val events = CopyOnWriteArrayList<Any>()
+    private val eventPublisher = ApplicationEventPublisher { events.add(it) }
+    private val executors = mutableListOf<ExecutorService>()
+
+    @AfterEach
+    fun cleanup() {
+        executors.forEach { it.shutdownNow() }
+        executionRepository.deleteAll()
+        taskRepository.deleteAll()
+    }
+
+    @Test
+    fun `createTask persists with proposed status`() {
+        val saved = service().createTask(
+            userId = "u1",
+            clientChatId = "chat-a",
+            title = "Hello",
+            description = "d",
+            assignedAgentId = AgentRegistry.IDs.RESEARCH,
+            requiresConfirmation = false,
+            acceptanceCriteria = null,
+        )
+
+        val stored = taskRepository.findById(saved.id).orElseThrow()
+        assertEquals(SecretaryTaskStatus.proposed, stored.status)
+        assertEquals(AgentRegistry.IDs.RESEARCH, stored.assignedAgentId)
+        assertEquals("chat-a", stored.chatId)
+        assertEquals(listOf("task.created"), taskEventTypes())
+    }
+
+    @Test
+    fun `fast worker returns done with result without backgrounding`() {
+        val task = saveTask()
+        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("result text")
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        verify(worker).run(
+            AgentRegistry.IDs.RESEARCH,
+            task.id,
+            "Finn tre kilder",
+            "u1",
+            baseContext().copy(taskId = task.id.toString(), workerAgent = "RESEARCH", parentAgent = "SECRETARY"),
+        )
+        assertFalse(outcome.backgrounded)
+        assertEquals(SecretaryTaskStatus.done, outcome.task.status)
+        assertEquals("result text", outcome.task.resultSummary)
+        val execution = executionRepository.findAllByTaskIdOrderByStartedAtDesc(task.id).single()
+        assertEquals(TaskExecutionStatus.done, execution.status)
+        assertEquals(listOf("task.running", "task.done"), taskEventTypes())
+        assertTrue(events.none { it is SecretaryTaskBackgroundCompletedEvent })
+    }
+
+    @Test
+    fun `slow worker returns running then publishes done when completed`() {
+        val task = saveTask()
+        val workerStarted = CountDownLatch(1)
+        val releaseWorker = CountDownLatch(1)
+        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+            workerStarted.countDown()
+            assertTrue(releaseWorker.await(1, TimeUnit.SECONDS))
+            "slow result"
+        }
+        val service = service(SecretaryDelegationProperties(syncWaitMs = 10, workerTimeoutMs = 1_000), asyncExecutor())
+
+        val outcome = service.delegateTask(task.id, "u1", baseContext())
+
+        assertTrue(workerStarted.await(1, TimeUnit.SECONDS))
+        assertTrue(outcome.backgrounded)
+        assertEquals(SecretaryTaskStatus.running, outcome.task.status)
+
+        releaseWorker.countDown()
+        awaitEvent { it is SecretaryTaskBackgroundCompletedEvent && it.taskId == task.id }
+        val stored = taskRepository.findById(task.id).orElseThrow()
+        assertEquals(SecretaryTaskStatus.done, stored.status)
+        assertEquals("slow result", stored.resultSummary)
+        assertEquals(listOf("task.running", "task.done"), taskEventTypes())
+    }
+
+    @Test
+    fun `worker timeout fails task and late result does not overwrite failure`() {
+        val task = saveTask()
+        val releaseWorker = CountDownLatch(1)
+        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+            releaseWorker.await(1, TimeUnit.SECONDS)
+            "late result"
+        }
+        val service = service(SecretaryDelegationProperties(syncWaitMs = 5, workerTimeoutMs = 30), asyncExecutor())
+
+        val outcome = service.delegateTask(task.id, "u1", baseContext())
+
+        assertTrue(outcome.backgrounded)
+        awaitEvent { it is SecretaryTaskEvent && it.type == "task.failed" }
+        releaseWorker.countDown()
+        awaitEvent { it is SecretaryTaskBackgroundCompletedEvent }
+        Thread.sleep(50)
+        val stored = taskRepository.findById(task.id).orElseThrow()
+        assertEquals(SecretaryTaskStatus.failed, stored.status)
+        assertEquals("Worker brukte for lang tid", stored.errorMessage)
+        assertNull(stored.resultSummary)
+        assertEquals(listOf("task.running", "task.failed"), taskEventTypes())
+    }
+
+    @Test
+    fun `delegation publishes failed event with error message on worker exception`() {
+        val task = saveTask()
+        whenever(worker.run(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("worker exploded"))
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertEquals(SecretaryTaskStatus.failed, outcome.task.status)
+        val failed = events.filterIsInstance<SecretaryTaskEvent>().last()
+        assertEquals("task.failed", failed.type)
+        assertEquals("worker exploded", failed.errorMessage)
+        assertEquals(TaskExecutionStatus.failed, executionRepository.findAllByTaskIdOrderByStartedAtDesc(task.id).single().status)
+    }
+
+    @Test
+    fun `delegateTask does not launch another worker when task is already claimed`() {
+        val task = saveTask(status = SecretaryTaskStatus.running)
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertTrue(outcome.backgrounded)
+        assertEquals(SecretaryTaskStatus.running, outcome.task.status)
+        verify(worker, times(0)).run(any(), any(), any(), any(), any())
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `concurrent delegateTask calls start only one worker`() {
+        val task = saveTask()
+        val releaseWorker = CountDownLatch(1)
+        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+            releaseWorker.await(1, TimeUnit.SECONDS)
+            "result"
+        }
+        val service = service(SecretaryDelegationProperties(syncWaitMs = 5, workerTimeoutMs = 1_000), asyncExecutor())
+        val callers = asyncExecutor(2)
+        val start = CountDownLatch(1)
+
+        val results = List(2) {
+            callers.submit<DelegationOutcome> {
+                start.await()
+                service.delegateTask(task.id, "u1", baseContext())
+            }
+        }
+        start.countDown()
+        results.forEach { it.get(2, TimeUnit.SECONDS) }
+        releaseWorker.countDown()
+        awaitEvent { it is SecretaryTaskEvent && it.type == "task.done" }
+
+        verify(worker, times(1)).run(any(), any(), any(), any(), any())
+        assertEquals(1, executionRepository.findAllByTaskIdOrderByStartedAtDesc(task.id).size)
+    }
+
+    @Test
+    fun `delegateTask releases claim as failed when delegation throws early`() {
+        val task = saveTask()
+
+        assertThrows<IllegalStateException> {
+            service(transactionManager = FailingTransactionManager).delegateTask(task.id, "u1", baseContext())
+        }
+
+        val stored = taskRepository.findById(task.id).orElseThrow()
+        assertEquals(SecretaryTaskStatus.failed, stored.status)
+        assertEquals("boom", stored.errorMessage)
+        verify(worker, times(0)).run(any(), any(), anyOrNull(), any(), any())
+    }
+
+    @Test
+    fun `task requiring confirmation waits for the user on first delegation`() {
+        val task = saveTask(assignedAgentId = AgentRegistry.IDs.DELIVERY, requiresConfirmation = true)
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertEquals(SecretaryTaskStatus.waiting_for_confirmation, outcome.task.status)
+        assertEquals(SecretaryTaskStatus.waiting_for_confirmation, taskRepository.findById(task.id).orElseThrow().status)
+        assertEquals(listOf("task.needs_confirmation"), taskEventTypes())
+        verify(worker, times(0)).run(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `confirmed task runs when delegated again`() {
+        // Roadmapen: et nytt delegateSecretaryTask-kall etter brukerens ja er bekreftelsen.
+        val task = saveTask(
+            status = SecretaryTaskStatus.waiting_for_confirmation,
+            assignedAgentId = AgentRegistry.IDs.DELIVERY,
+            requiresConfirmation = true,
+        )
+        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("levert")
+
+        val outcome = service().delegateTask(task.id, "u1", baseContext())
+
+        assertEquals(SecretaryTaskStatus.done, outcome.task.status)
+        assertEquals(listOf("task.running", "task.done"), taskEventTypes())
+    }
+
+    @Test
+    fun `updateTask refuses statuses that only the lifecycle may set`() {
+        // Ellers kunne modellen hoppe over claimen eller late som brukeren har bekreftet.
+        val task = saveTask()
+        val lifecycleStatuses = listOf(
+            SecretaryTaskStatus.delegated,
+            SecretaryTaskStatus.waiting_for_confirmation,
+            SecretaryTaskStatus.running,
+            SecretaryTaskStatus.done,
+            SecretaryTaskStatus.failed,
+        )
+
+        lifecycleStatuses.forEach { status ->
+            assertThrows<IllegalArgumentException> {
+                service().updateTask(task.id, "u1", status, null, null, null, null, null, null)
+            }
+        }
+
+        assertEquals(SecretaryTaskStatus.ready, taskRepository.findById(task.id).orElseThrow().status)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `updateTask lets the secretary plan with proposed, blocked and ready`() {
+        val task = saveTask()
+
+        listOf(SecretaryTaskStatus.blocked, SecretaryTaskStatus.proposed, SecretaryTaskStatus.ready).forEach { status ->
+            assertEquals(status, service().updateTask(task.id, "u1", status, null, null, null, null, null, null).status)
+        }
+    }
+
+    @Test
+    fun `application ready recovery marks running task and execution failed`() {
+        val task = saveTask(status = SecretaryTaskStatus.running)
+        val execution = executionRepository.save(
+            TaskExecutionEntity(
+                taskId = task.id,
+                agentId = AgentRegistry.IDs.RESEARCH,
+                userId = "u1",
+                chatId = "c1",
+                brief = "Research",
+                startedAt = Instant.now().minusSeconds(1),
+            ),
+        )
+
+        service().recoverInterruptedWork()
+
+        val recoveredTask = taskRepository.findById(task.id).orElseThrow()
+        assertEquals(SecretaryTaskStatus.failed, recoveredTask.status)
+        assertEquals(SecretaryTaskService.RECOVERY_ERROR_MESSAGE, recoveredTask.errorMessage)
+        val recoveredExecution = executionRepository.findById(execution.id).orElseThrow()
+        assertEquals(TaskExecutionStatus.failed, recoveredExecution.status)
+        assertEquals(SecretaryTaskService.RECOVERY_ERROR_MESSAGE, recoveredExecution.errorMessage)
+        assertTrue(checkNotNull(recoveredExecution.durationMs) >= 0)
+    }
+
+    private fun saveTask(
+        status: SecretaryTaskStatus = SecretaryTaskStatus.ready,
+        assignedAgentId: String = AgentRegistry.IDs.RESEARCH,
+        requiresConfirmation: Boolean = false,
+    ): SecretaryTaskEntity = taskRepository.save(
+        SecretaryTaskEntity(
+            id = UUID.randomUUID(),
+            userId = "u1",
+            chatId = "c1",
+            title = "Research",
+            description = null,
+            status = status,
+            assignedAgentId = assignedAgentId,
+            delegatedBrief = "Finn tre kilder",
+            resultSummary = null,
+            errorMessage = null,
+            requiresConfirmation = requiresConfirmation,
+            acceptanceCriteria = null,
+            artifactsJson = null,
+        ),
+    )
+
+    private fun taskEventTypes(): List<String> = events.filterIsInstance<SecretaryTaskEvent>().map { it.type }
+
+    private fun awaitEvent(matches: (Any) -> Boolean) {
+        val deadline = System.currentTimeMillis() + 2_000
+        while (events.none(matches)) {
+            check(System.currentTimeMillis() < deadline) { "Event not published; got $events" }
+            Thread.sleep(5)
+        }
+    }
+
+    private fun baseContext() = TokenUsageContext(
+        userId = "u1",
+        chatId = "c1",
+        assistant = "SECRETARY",
+        clientPlatform = "test",
+    )
+
+    private fun service(
+        properties: SecretaryDelegationProperties = SecretaryDelegationProperties(),
+        executor: Executor = Executor { it.run() },
+        transactionManager: PlatformTransactionManager = this.transactionManager,
+    ) = SecretaryTaskService(
+        taskRepository,
+        executionRepository,
+        worker,
+        AgentRegistry(),
+        eventPublisher,
+        properties,
+        executor,
+        transactionManager,
+    )
+
+    private fun asyncExecutor(threads: Int = 1): ExecutorService =
+        Executors.newFixedThreadPool(threads).also(executors::add)
+
+    /** Simulerer at databasen feiler når delegeringen skal starte. */
+    private object FailingTransactionManager : PlatformTransactionManager {
+        override fun getTransaction(definition: TransactionDefinition?): TransactionStatus =
+            throw IllegalStateException("boom")
+
+        override fun commit(status: TransactionStatus) {}
+
+        override fun rollback(status: TransactionStatus) {}
+    }
+}

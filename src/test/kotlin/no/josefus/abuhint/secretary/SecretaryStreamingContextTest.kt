@@ -31,6 +31,12 @@ import org.mockito.kotlin.whenever
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.SimpleTransactionStatus
+import java.util.Optional
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -44,9 +50,19 @@ import no.josefus.abuhint.dto.ChatRequest as UserChatRequest
 class SecretaryStreamingContextTest {
 
     private val repository = mock<SecretaryTaskRepository>()
-    private val delegation = mock<SecretaryDelegationService>()
+    private val executionRepository = mock<TaskExecutionRepository>()
+    private val worker = mock<WorkerExecutionService>()
     private val eventPublisher = mock<ApplicationEventPublisher>()
-    private val service = SecretaryTaskService(repository, delegation, AgentRegistry(), eventPublisher)
+    private val service = SecretaryTaskService(
+        repository,
+        executionRepository,
+        worker,
+        AgentRegistry(),
+        eventPublisher,
+        SecretaryDelegationProperties(),
+        Executor { it.run() },
+        NoopTransactionManager,
+    )
     private val pending = LinkedBlockingQueue<Pair<ChatRequest, StreamingChatResponseHandler>>()
     private val model = object : StreamingChatModel {
         override fun doChat(request: ChatRequest, handler: StreamingChatResponseHandler) {
@@ -103,12 +119,19 @@ class SecretaryStreamingContextTest {
                 assertEquals(SecretaryTaskStatus.ready, task.status)
 
                 whenever(repository.markDelegatedIfIdle(any(), any())).thenReturn(1)
-                whenever(delegation.delegate(any(), any(), any())).thenReturn(DelegationOutcome(task))
+                whenever(repository.findById(task.id)).thenReturn(Optional.of(task))
+                val execution = argumentCaptor<TaskExecutionEntity>()
+                whenever(executionRepository.save(execution.capture())).thenAnswer { it.arguments[0] }
+                whenever(executionRepository.findById(any())).thenAnswer { Optional.of(execution.firstValue) }
+                whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
                 respondWithTool("delegateSecretaryTask", """{"taskId":"${task.id}"}""")
-                verify(delegation).delegate(
-                    task,
+                verify(worker).run(
+                    AgentRegistry.IDs.RESEARCH,
+                    task.id,
+                    "Find three sources",
                     "user-a",
-                    TokenUsageContext("user-a", "chat-a", "SECRETARY", "android"),
+                    TokenUsageContext("user-a", "chat-a", "SECRETARY", "android")
+                        .copy(taskId = task.id.toString(), workerAgent = "RESEARCH", parentAgent = "SECRETARY"),
                 )
 
                 respondWithTool("getSecretaryTask", """{"taskId":"${task.id}"}""")
@@ -179,7 +202,7 @@ class SecretaryStreamingContextTest {
 
         assertTrue(result.isError)
         assertTrue(result.resultText().contains("Mangler autentisert sekretærkontekst"))
-        verifyNoInteractions(repository, delegation)
+        verifyNoInteractions(repository, worker)
     }
 
     @Test
@@ -231,4 +254,13 @@ class SecretaryStreamingContextTest {
         assertNotNull(pending.poll(2, TimeUnit.SECONDS), "Expected a model request")
 
     private fun response(message: AiMessage): ChatResponse = ChatResponse.builder().aiMessage(message).build()
+}
+
+/** Kjører TransactionTemplate-blokker uten database, siden repoene her er mocket. */
+private object NoopTransactionManager : PlatformTransactionManager {
+    override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()
+
+    override fun commit(status: TransactionStatus) {}
+
+    override fun rollback(status: TransactionStatus) {}
 }

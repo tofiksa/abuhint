@@ -16,24 +16,6 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     fun findByIdAndUserId(id: UUID, userId: String): SecretaryTaskEntity?
 
     /**
-     * Idempotent transition to [SecretaryTaskStatus.running].
-     *
-     * @return rows updated (0 if already running or id not found).
-     *
-     * Done/failed completion is not a conditional UPDATE here: [SecretaryDelegationService.complete]
-     * reloads the entity in a short transaction and writes result fields only when status is still `running`.
-     */
-    @Modifying
-    @Query(
-        """
-        UPDATE SecretaryTaskEntity t
-        SET t.status = 'running', t.updatedAt = :now
-        WHERE t.id = :id AND t.status <> 'running'
-        """
-    )
-    fun markRunningIfNotRunning(@Param("id") id: UUID, @Param("now") now: Instant): Int
-
-    /**
      * Atomic claim before delegation: only one caller can move a task into [SecretaryTaskStatus.delegated]
      * while it is not already delegated or running.
      *

@@ -10,6 +10,7 @@ import no.josefus.abuhint.repository.TechAdvisorAssistant
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import java.time.LocalDateTime
 import java.util.UUID
@@ -22,73 +23,46 @@ class WorkerExecutionService(
     private val coachWorker: LangChain4jAssistant,
     private val techWorker: TechAdvisorAssistant,
     private val familieChatService: FamilieChatService,
+    @Autowired(required = false) private val delegatedAgentRunners: List<DelegatedAgentRunner>?,
 ) {
-    fun runOpenAiWorker(
-        agentId: String,
-        workerMemoryId: String,
-        brief: String,
-        baseContext: TokenUsageContext,
-    ): String {
+    /** Kjører briefen hos riktig worker. [context] er allerede merket med oppgave og worker. */
+    fun run(agentId: String, taskId: UUID, brief: String, userId: String, context: TokenUsageContext): String {
+        for (runner in delegatedAgentRunners.orEmpty()) {
+            runner.tryRun(agentId, taskId.toString(), brief, context)?.let { return it }
+        }
+        if (agentId == AgentRegistry.IDs.CALENDAR) {
+            return runCalendarWorker(SecretaryChatIds.familieWorkerMemoryId(taskId.toString()), brief, userId, context)
+        }
+        val memoryId = SecretaryChatIds.workerMemoryId(taskId.toString())
         val uuid = UUID.randomUUID().toString()
         val dateTime = LocalDateTime.now().toString()
-        val workerCtx = baseContext.copy(
-            parentAgent = "SECRETARY",
-            workerAgent = agentId.uppercase(),
-            taskId = baseContext.taskId,
-        )
-        return withWorkerThreadLocals(workerMemoryId, workerCtx) {
+        return withWorkerThreadLocals(memoryId, context) {
             when (agentId) {
-                AgentRegistry.IDs.RESEARCH ->
-                    researchWorker.executeBrief(workerMemoryId, brief, uuid, dateTime)
-                AgentRegistry.IDs.DELIVERY ->
-                    deliveryWorker.executeBrief(workerMemoryId, brief, uuid, dateTime)
-                AgentRegistry.IDs.GITHUB ->
-                    githubWorker.executeBrief(workerMemoryId, brief, uuid, dateTime)
-                AgentRegistry.IDs.COACH ->
-                    coachWorker.chat(workerMemoryId, brief, uuid, dateTime)
-                else -> throw IllegalArgumentException("Not an OpenAI-routed worker: $agentId")
+                AgentRegistry.IDs.RESEARCH -> researchWorker.executeBrief(memoryId, brief, uuid, dateTime)
+                AgentRegistry.IDs.DELIVERY -> deliveryWorker.executeBrief(memoryId, brief, uuid, dateTime)
+                AgentRegistry.IDs.GITHUB -> githubWorker.executeBrief(memoryId, brief, uuid, dateTime)
+                AgentRegistry.IDs.COACH -> coachWorker.chat(memoryId, brief, uuid, dateTime)
+                AgentRegistry.IDs.TECH -> techWorker.chat(memoryId, brief, uuid, dateTime)
+                else -> throw IllegalArgumentException("Unhandled agent: $agentId")
             }
         }
     }
 
-    fun runTechWorker(
-        workerMemoryId: String,
-        brief: String,
-        baseContext: TokenUsageContext,
-    ): String {
-        val uuid = UUID.randomUUID().toString()
-        val dateTime = LocalDateTime.now().toString()
-        val workerCtx = baseContext.copy(
-            parentAgent = "SECRETARY",
-            workerAgent = AgentRegistry.IDs.TECH.uppercase(),
-            taskId = baseContext.taskId,
-        )
-        return withWorkerThreadLocals(workerMemoryId, workerCtx) {
-            techWorker.chat(workerMemoryId, brief, uuid, dateTime)
-        }
-    }
-
-    fun runCalendarWorker(
+    private fun runCalendarWorker(
         workerMemoryId: String,
         brief: String,
         userId: String,
-        baseContext: TokenUsageContext,
-    ): String {
-        val workerCtx = baseContext.copy(
-            parentAgent = "SECRETARY",
-            workerAgent = AgentRegistry.IDs.CALENDAR.uppercase(),
-            taskId = baseContext.taskId,
-        )
-        return withRestoredThreadLocalsAfter {
+        context: TokenUsageContext,
+    ): String =
+        withRestoredThreadLocalsAfter {
             familieChatService.processChat(
                 chatId = workerMemoryId,
                 userMessage = brief,
                 userId = userId,
                 metadata = null,
-                usageContext = workerCtx,
+                usageContext = context,
             )
         }
-    }
 
     /**
      * Ensures secretary (or caller) ChatId/token usage survives nested worker calls LangChain clears.
