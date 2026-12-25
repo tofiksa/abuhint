@@ -7,6 +7,8 @@ import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.time.Instant
+import kotlin.test.assertTrue
 
 @ExtendWith(MockitoExtension::class)
 class SecretaryTaskToolTest {
@@ -26,6 +28,29 @@ class SecretaryTaskToolTest {
         SecretaryTaskTool(taskService).listSecretaryTasks(parameters)
 
         verify(taskService).listTasks("chat-a", "user-a")
+    }
+
+    @Test
+    fun `listSecretaryTasks tåler oppgaver med oppfølgingssvar`() {
+        val task = SecretaryTaskEntity(
+            userId = "user-a",
+            chatId = "chat-a",
+            title = "Været",
+            description = null,
+            status = SecretaryTaskStatus.done,
+            assignedAgentId = null,
+            delegatedBrief = null,
+            resultSummary = null,
+            errorMessage = null,
+            acceptanceCriteria = null,
+            followUpText = "Det blir sol",
+            followUpAt = Instant.parse("2026-01-02T03:04:05.678Z"),
+        )
+        whenever(taskService.listTasks("chat-a", "user-a")).thenReturn(listOf(task))
+
+        val json = SecretaryTaskTool(taskService).listSecretaryTasks(parameters)
+
+        assertTrue(json.contains("\"followUpAt\":\"2026-01-02T03:04:05.678Z\""))
     }
 
     @Test

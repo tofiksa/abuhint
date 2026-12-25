@@ -16,7 +16,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertSame
 
 class SecretaryTaskControllerTest {
@@ -45,16 +44,15 @@ class SecretaryTaskControllerTest {
     fun `events endpoint subscribes for user with snapshot as initial event`() {
         authenticate("user-a")
         val emitter = mock<SseEmitter>()
-        whenever(taskService.listTasks("chat-a", "user-a")).thenReturn(listOf(task()))
+        val snapshot = SecretaryTaskSnapshot(tasks = emptyList())
+        whenever(taskService.snapshot("chat-a", "user-a")).thenReturn(snapshot)
         val initial = argumentCaptor<() -> Any>()
         whenever(eventHub.subscribe(eq("chat-a"), eq("user-a"), eq(1_800_000L), initial.capture())).thenReturn(emitter)
 
         val result = controller.taskEvents("chat-a")
 
         assertSame(emitter, result)
-        val snapshot = initial.firstValue()
-        assertIs<SecretaryTaskSnapshot>(snapshot)
-        assertEquals(listOf("Task"), snapshot.tasks.map { it.title })
+        assertSame(snapshot, initial.firstValue())
     }
 
     private fun authenticate(userId: String) {

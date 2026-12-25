@@ -2,6 +2,7 @@ package no.josefus.abuhint.secretary
 
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.databind.SerializationFeature
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import dev.langchain4j.agent.tool.P
 import dev.langchain4j.agent.tool.Tool
@@ -14,7 +15,9 @@ class SecretaryTaskTool(
     private val taskService: SecretaryTaskService,
 ) {
 
-    private val json = jacksonObjectMapper().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+    private val json = jacksonObjectMapper()
+        .registerModule(JavaTimeModule())
+        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
 
     private fun userId(parameters: InvocationParameters): String =
         SecretaryInvocationContext.require(parameters).userId

@@ -48,6 +48,11 @@ class SecretaryTaskService(
     fun listTasks(clientChatId: String, userId: String): List<SecretaryTaskEntity> =
         taskRepository.findAllByChatIdAndUserIdOrderBySortOrderAsc(clientChatId, userId)
 
+    /** Det klienten får når den kobler seg til oppgavehendelsene. */
+    @Transactional(readOnly = true)
+    fun snapshot(clientChatId: String, userId: String): SecretaryTaskSnapshot =
+        SecretaryTaskSnapshot(tasks = listTasks(clientChatId, userId).map { it.toView() })
+
     @Transactional(readOnly = true)
     fun getTask(taskId: UUID, userId: String): SecretaryTaskEntity? =
         taskRepository.findByIdAndUserId(taskId, userId)
@@ -160,6 +165,8 @@ class SecretaryTaskService(
         }
         task.status = SecretaryTaskStatus.delegated
         task.updatedAt = now
+        task.followUpText = null
+        task.followUpAt = null
 
         val execution = try {
             startExecution(task, userId, agentId, confirmedByUser)

@@ -61,4 +61,10 @@ class SecretaryTaskEntity(
 
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now(),
+
+    @Column(name = "follow_up_text", columnDefinition = "TEXT")
+    var followUpText: String? = null,
+
+    @Column(name = "follow_up_at")
+    var followUpAt: Instant? = null,
 )
