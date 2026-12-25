@@ -6,7 +6,6 @@ P0 (must-do to fix correctness/noise)
 - [x] Enforce chatId per session; reject empty chatId or auto-generate to avoid `startup` cross-talk.
 - [x] Update Pinecone reload path to use `EmbeddingSearchRequest`; ensure cache repopulates after restart.
 - [x] Add recency metadata (timestamp/turn index) and sort by score then recency before trimming.
-- [x] Accept client `chatId` on OpenAI-compatible endpoint to preserve continuity.
 
 P1 (high-impact quality)
 - Slim persona prompts; add concise, friendly style cues (acknowledge, brief answer first, one clarifying question if uncertain), and grounding (“don’t invent personal employment history”).
@@ -36,7 +35,7 @@ Concrete implementation steps
 - [x] Change `loadRecentMessagesFromPinecone` to use `EmbeddingSearchRequest` and share the search helper used in main retrieval.
 - [x] Add metadata (timestamp/index) when storing messages; sort retrieval results by score then recency; include last N turns before semantic trim.
 - [ ] Replace char/4 tokenizer with model tokenizers; adjust `maxContextTokens` to safe prompt budget.
-- [x] Require/issue chatId in controllers; allow chatId on `/v1/chat/completions`.
+- [x] Require/issue chatId in controllers.
 - [ ] Rewrite system prompts for both personas to be shorter, grounded, and polite; add clarifying-question guidance and brevity preference.
 - [ ] Add post-processing hook to cap length and prepend brief acknowledgement.
 - [ ] Introduce summarization for long histories (e.g., after 50–100 turns) and store a “summary” segment in the namespace.

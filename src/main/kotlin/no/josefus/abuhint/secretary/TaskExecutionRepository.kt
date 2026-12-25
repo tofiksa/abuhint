@@ -9,7 +9,3 @@ interface TaskExecutionRepository : JpaRepository<TaskExecutionEntity, UUID> {
     fun findAllByTaskIdOrderByStartedAtDesc(taskId: UUID): List<TaskExecutionEntity>
     fun findAllByUserIdOrderByStartedAtDesc(userId: String): List<TaskExecutionEntity>
 }
-
-interface TaskArtifactRepository : JpaRepository<TaskArtifactEntity, UUID> {
-    fun findAllByExecutionId(executionId: UUID): List<TaskArtifactEntity>
-}

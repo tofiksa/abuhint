@@ -37,12 +37,9 @@ class OpenApiConfiguration {
                     REST API for Abuhint – en AI-drevet chatbot-tjeneste med støtte for flere personas og verktøy.
 
                     ## Personas
-                    - **Abu-hint** (`/api/chat`, `/api/coach`) – teamleder-coach drevet av OpenAI (modell konfigurert i application.yml). Har tilgang til e-post, PowerPoint, nettsøk og GitHub-verktøy.
+                    - **Abu-hint** (`/api/coach`) – teamleder-coach drevet av OpenAI (modell konfigurert i application.yml). Har tilgang til e-post, PowerPoint, nettsøk og GitHub-verktøy.
                     - **Abdikverrulant** (`/api/tech-advisor`) – teknisk rådgiver drevet av Google Gemini 2.5 Flash. Har tilgang til nettsøk.
                     - **Familieplanleggern** (`/api/familie`, `/api/google/oauth/*`) – husholdnings-coach drevet av OpenAI. Kobler mot brukerens Google Calendar (OAuth2) for å lese/opprette hendelser og lage kategori-kalendere. Kall `POST /api/google/oauth/start` for å starte OAuth-flyten og `GET /api/google/oauth/status` for å sjekke tilkoblingsstatus. Alle mutasjoner bruker propose → confirm-tokens for å unngå utilsiktede endringer.
-
-                    ## OpenAI-kompatibelt endepunkt
-                    `/v1/chat/completions` er kompatibelt med OpenAI Chat Completions API og kan brukes med klienter som LiteLLM, OpenWebUI eller andre OpenAI-kompatible verktøy.
 
                     ## Samtaleminne
                     Send med `chatId` (UUID) for å opprettholde kontekst på tvers av forespørsler. Utelates `chatId` startes en ny økt automatisk.
@@ -62,22 +59,17 @@ class OpenApiConfiguration {
         .addTagsItem(
             Tag()
                 .name("Chat")
-                .description("Direktechat med Abu-hint (OpenAI, modell konfigurert i application.yml). Støtter e-post, PowerPoint, nettsøk og GitHub-verktøy.")
+                .description("Samtalehistorikk og tokenforbruk for innlogget bruker.")
         )
         .addTagsItem(
             Tag()
                 .name("Coach")
-                .description("Teamleder-coach persona. Samme modell og verktøy som Chat, men med coach-systemsprompt.")
+                .description("Chat med teamleder-coachen Abu-hint (OpenAI, modell konfigurert i application.yml). Støtter e-post, PowerPoint, nettsøk og GitHub-verktøy.")
         )
         .addTagsItem(
             Tag()
                 .name("Tech Advisor")
                 .description("Teknisk rådgiver drevet av Google Gemini 2.5 Flash. Spesialisert på arkitektur og tekniske beslutninger.")
-        )
-        .addTagsItem(
-            Tag()
-                .name("OpenAI-kompatibel")
-                .description("OpenAI Chat Completions-kompatibelt endepunkt. Kan brukes som drop-in-erstatning i OpenAI-kompatible klienter.")
         )
         .addTagsItem(
             Tag()

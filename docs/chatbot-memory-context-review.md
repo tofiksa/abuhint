@@ -11,7 +11,6 @@ Findings
 - Namespace risk: empty `chatId` falls back to shared `startup`, causing cross-talk between conversations and contaminating retrieval relevance.
 - Topical drift: `minScore=0.3` is permissive; with no deduplication or recency weighting, older but semantically similar content can crowd out recent turns.
 - No summarization: older context is not distilled, so long chats rely solely on top-k and budget trimming, risking loss of narrative continuity.
-- Model-side context: `OpenAiCompatibleServiceImpl` uses a random chatId per request, so OpenAI-compatible endpoint has no longitudinal memory between calls.
 
 Recommendations (prioritized)
 1) Fix reload/search compatibility: update `loadRecentMessagesFromPinecone` to use `EmbeddingSearchRequest` (same as main path) so caches repopulate and cold starts preserve memory.
@@ -22,5 +21,4 @@ Recommendations (prioritized)
 6) Summarize long histories: periodically summarize older context into a distilled note and pin it ahead of retrieval results to maintain narrative continuity within budget.
 7) Tune search params: revisit `maxResults`/`minScore`; consider adaptive thresholds based on chat length and ensure namespace isolation to reduce noise.
 8) Context formatting: add explicit turn separators and brief recency hints (e.g., “Most recent”) to make the injected context easier for the model to use naturally.
-9) Memory for OpenAI-compatible endpoint: allow client-provided `chatId` (or server-issued session ids) so that endpoint can maintain continuity instead of per-call randomness.
 

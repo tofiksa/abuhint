@@ -325,7 +325,6 @@ class SecretaryTaskServiceTest {
             errorMessage = null,
             requiresConfirmation = requiresConfirmation,
             acceptanceCriteria = null,
-            artifactsJson = null,
         ),
     )
 

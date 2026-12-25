@@ -56,9 +56,6 @@ class SecretaryTaskEntity(
     @Column(name = "list_version", nullable = false)
     var listVersion: Int = 0,
 
-    @Column(name = "artifacts_json", columnDefinition = "TEXT")
-    var artifactsJson: String?,
-
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant = Instant.now(),
 

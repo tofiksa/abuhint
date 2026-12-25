@@ -104,6 +104,5 @@ class SecretaryFollowUpServiceTest {
         resultSummary = resultSummary,
         errorMessage = errorMessage,
         acceptanceCriteria = null,
-        artifactsJson = null,
     )
 }

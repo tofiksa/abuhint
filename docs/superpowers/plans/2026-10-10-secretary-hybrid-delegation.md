@@ -57,7 +57,6 @@
   - `markRunningIfNotRunning` — returnerer 0 ⇒ allerede kjørende, returner nåværende tilstand uten ny kjøring
   - opprett `TaskExecutionEntity`, publiser `task.running`
 - [ ] `launch(...)`: `CompletableFuture.supplyAsync({ runWorker(...) }, secretaryWorkerExecutor).orTimeout(workerTimeoutMs, MILLISECONDS)`; `whenComplete { result, err -> complete(taskId, executionId, result, err) }`
-  - Behold `DelegatedAgentRunner`-sløyfa inne i `runWorker`
 - [ ] `complete(...)`: les oppgave på nytt; skriv `done`/`failed` + execution kun hvis status fortsatt `running`; publiser `task.done`/`task.failed`. `TimeoutException` → `errorMessage = "Worker brukte for lang tid"`
 - [ ] `delegate(...)`: `prepare` → `launch` → `future.get(syncWaitMs)`
   - ferdig ⇒ returner fersk entity (`done`/`failed`) som i dag
