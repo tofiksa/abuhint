@@ -66,8 +66,9 @@ class SecretaryTaskServiceTest {
     }
     private val eventPublisher: ApplicationEventPublisher = ApplicationEventPublisher { event ->
         events.add(event)
-        if (event is SecretaryTaskBackgroundCompletedEvent) followUpService.on(event)
+        if (event is SecretaryTaskBackgroundCompletedEvent && !stoppedBeforeFollowUp) followUpService.on(event)
     }
+    private var stoppedBeforeFollowUp = false
     // Lazy fordi oppfølgingstjenesten og eventPublisher trenger hverandre.
     private val followUpService: SecretaryFollowUpService by lazy { SecretaryFollowUpService(assistant, taskRepository, eventPublisher) }
     private val executors = mutableListOf<ExecutorService>()
@@ -472,6 +473,58 @@ class SecretaryTaskServiceTest {
     }
 
     @Test
+    fun `ferdig oppgave får resultatet etter omstart når tjenesten stoppet før svaret var lagret`() {
+        finishWithoutFollowUp { "Sol og 12 grader" }
+
+        service().recoverInterruptedWork()
+
+        val view = snapshotTask()
+        assertEquals("done", view.status)
+        assertEquals("Sol og 12 grader", view.followUpText)
+        val at = checkNotNull(view.followUpAt)
+        assertEquals(at.truncatedTo(ChronoUnit.MILLIS), at)
+        verifyNoInteractions(assistant)
+        // Neste omstart skal ikke gi det samme svaret et nytt tidspunkt.
+        service().recoverInterruptedWork()
+        assertEquals(view, snapshotTask())
+    }
+
+    @Test
+    fun `feilet oppgave får fast tekst etter omstart når tjenesten stoppet før svaret var lagret`() {
+        finishWithoutFollowUp { error("Fant ingen kilder") }
+
+        service().recoverInterruptedWork()
+
+        assertEquals("Jeg fikk dessverre ikke svar på «Research». Vil du at jeg prøver igjen?", snapshotTask().followUpText)
+        verifyNoInteractions(assistant)
+    }
+
+    @Test
+    fun `oppgave som ble ferdig før chat-svaret, får ikke oppfølgingssvar etter omstart`() {
+        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
+        service().delegateTask(saveTask().id, "u1", baseContext())
+
+        service().recoverInterruptedWork()
+
+        assertNull(snapshotTask().followUpText)
+    }
+
+    @Test
+    fun `svaret sendes selv om lagringen feiler, og lagres ved neste omstart`() {
+        val task = finishWithoutFollowUp { "Sol og 12 grader" }
+        val failingRepository = object : SecretaryTaskRepository by taskRepository {
+            override fun saveFollowUp(id: UUID, text: String, at: Instant, finishedAt: Instant) = error("Databasen er nede")
+        }
+
+        SecretaryFollowUpService(assistant, failingRepository, eventPublisher)
+            .on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertEquals("Svar fra sekretæren", events.filterIsInstance<SecretaryAssistantMessageEvent>().single().text)
+        service().recoverInterruptedWork()
+        assertEquals("Sol og 12 grader", snapshotTask().followUpText)
+    }
+
+    @Test
     fun `øyeblikksbildet har avsluttede oppgaver fra de siste 30 dagene`() {
         val recent = listOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
             .map { saveTask(status = it, updatedAt = daysAgo(29)) }
@@ -491,8 +544,23 @@ class SecretaryTaskServiceTest {
         assertEquals(unfinished.map { it.id.toString() }.toSet(), snapshotIds())
     }
 
-    /** Holder agenten igjen til delegeringen har gått i bakgrunnen, og venter på oppfølgingssvaret. */
     private fun delegateInBackground(task: SecretaryTaskEntity, work: () -> String): SecretaryAssistantMessageEvent {
+        runInBackground(task, work)
+        awaitEvent { it is SecretaryAssistantMessageEvent }
+        return events.filterIsInstance<SecretaryAssistantMessageEvent>().single()
+    }
+
+    /** Som når tjenesten stopper etter at oppgaven er ferdig, men før svaret er lagret. */
+    private fun finishWithoutFollowUp(work: () -> String): SecretaryTaskEntity {
+        stoppedBeforeFollowUp = true
+        val task = saveTask()
+        runInBackground(task, work)
+        awaitEvent { it is SecretaryTaskBackgroundCompletedEvent }
+        return task
+    }
+
+    /** Holder agenten igjen til delegeringen har gått i bakgrunnen. */
+    private fun runInBackground(task: SecretaryTaskEntity, work: () -> String) {
         events.clear()
         val releaseWorker = CountDownLatch(1)
         doAnswer {
@@ -503,8 +571,6 @@ class SecretaryTaskServiceTest {
 
         assertTrue(service.delegateTask(task.id, "u1", baseContext()).backgrounded)
         releaseWorker.countDown()
-        awaitEvent { it is SecretaryAssistantMessageEvent }
-        return events.filterIsInstance<SecretaryAssistantMessageEvent>().single()
     }
 
     private fun snapshotTask(): SecretaryTaskView = service().snapshot("c1", "u1").tasks.single()

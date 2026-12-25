@@ -1,0 +1,1 @@
+ALTER TABLE secretary_task ADD COLUMN follow_up_pending BOOLEAN NOT NULL DEFAULT FALSE;

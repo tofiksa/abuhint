@@ -173,6 +173,7 @@ class SecretaryTaskService(
         // Objektet ble lest før claimen, og ville ellers lagret det gamle svaret på nytt.
         task.followUpText = null
         task.followUpAt = null
+        task.followUpPending = false
 
         val execution = try {
             startExecution(task, userId, agentId, confirmedByUser)
@@ -184,6 +185,7 @@ class SecretaryTaskService(
         val future = launch(task, execution, baseContext)
         return try {
             future.get(properties.syncWaitMs, MILLISECONDS)
+            taskRepository.clearFollowUpPending(task.id)
             DelegationOutcome(reloadTask(task.id))
         } catch (_: TimeoutException) {
             // Sekretæren har allerede svart med en kort bekreftelse; la den levere resultatet selv.
@@ -194,6 +196,7 @@ class SecretaryTaskService(
             )
             DelegationOutcome(reloadTask(task.id), backgrounded = true)
         } catch (e: ExecutionException) {
+            taskRepository.clearFollowUpPending(task.id)
             // Står oppgaven fortsatt som running, klarte ikke complete() å lagre feilen – da må kalleren få vite det.
             val fresh = reloadTask(task.id)
             if (fresh.status == SecretaryTaskStatus.running) throw e
@@ -203,6 +206,7 @@ class SecretaryTaskService(
 
     /**
      * Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger.
+     * Oppgaver som var avsluttet, men ikke hadde fått svaret sitt lagret, får det nå.
      * Brukeren får en fast tekst som oppfølgingssvar, så oppstarten ikke venter på språkmodellen.
      */
     @EventListener(ApplicationReadyEvent::class)
@@ -211,6 +215,14 @@ class SecretaryTaskService(
         // Millisekunder, som i SecretaryFollowUpService, så klienten får samme presisjon på alle oppfølgingssvar.
         val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
 
+        val unansweredTasks = taskRepository.findAllByFollowUpPendingTrueAndStatusIn(FINISHED_TASK_STATUSES)
+        unansweredTasks.forEach { task ->
+            task.followUpText = task.fallbackFollowUpText()
+            task.followUpAt = now
+            task.followUpPending = false
+        }
+        taskRepository.saveAll(unansweredTasks)
+
         val staleTasks = taskRepository.findAllByStatusIn(STALE_TASK_STATUSES)
         staleTasks.forEach { task ->
             task.status = SecretaryTaskStatus.failed
@@ -218,12 +230,16 @@ class SecretaryTaskService(
             task.updatedAt = now
             task.followUpText = RECOVERY_ERROR_MESSAGE
             task.followUpAt = now
+            task.followUpPending = false
         }
         taskRepository.saveAll(staleTasks)
 
         val staleExecutions = executionRepository.findAllByStatus(TaskExecutionStatus.running)
         staleExecutions.forEach { finishExecution(it, result = null, error = RECOVERY_ERROR_MESSAGE) }
 
+        if (unansweredTasks.isNotEmpty()) {
+            log.info("Restored follow-up for {} secretary task(s) after service restart", unansweredTasks.size)
+        }
         if (staleTasks.isNotEmpty() || staleExecutions.isNotEmpty()) {
             log.info(
                 "Marked {} secretary task(s) and {} task execution(s) as failed after service restart",
@@ -262,6 +278,8 @@ class SecretaryTaskService(
                 ),
             )
             task.status = SecretaryTaskStatus.running
+            // Settes før agenten starter, så den ikke kan bli ferdig og overskrive feltet samtidig.
+            task.followUpPending = true
             task.updatedAt = Instant.now()
             publishTaskEvent("task.running", taskRepository.save(task))
             execution
@@ -382,6 +400,8 @@ class SecretaryTaskService(
             SecretaryTaskStatus.blocked,
             SecretaryTaskStatus.ready,
         )
+
+        private val FINISHED_TASK_STATUSES = SecretaryTaskStatus.entries.filter { it.isFinished() }
 
         private val STALE_TASK_STATUSES = listOf(
             SecretaryTaskStatus.running,

@@ -10,6 +10,7 @@ import java.util.UUID
 
 interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     fun findAllByStatusIn(status: Collection<SecretaryTaskStatus>): List<SecretaryTaskEntity>
+    fun findAllByFollowUpPendingTrueAndStatusIn(status: Collection<SecretaryTaskStatus>): List<SecretaryTaskEntity>
 
     fun findAllByChatIdOrderBySortOrderAsc(chatId: String): List<SecretaryTaskEntity>
     fun findAllByChatIdAndUserIdOrderBySortOrderAsc(chatId: String, userId: String): List<SecretaryTaskEntity>
@@ -26,7 +27,8 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     @Query(
         """
         UPDATE SecretaryTaskEntity t
-        SET t.status = 'delegated', t.updatedAt = :now, t.followUpText = NULL, t.followUpAt = NULL
+        SET t.status = 'delegated', t.updatedAt = :now, t.followUpText = NULL, t.followUpAt = NULL,
+            t.followUpPending = false
         WHERE t.id = :id AND t.status NOT IN ('delegated', 'running')
         """
     )
@@ -41,7 +43,7 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     @Query(
         """
         UPDATE SecretaryTaskEntity t
-        SET t.followUpText = :text, t.followUpAt = :at
+        SET t.followUpText = :text, t.followUpAt = :at, t.followUpPending = false
         WHERE t.id = :id AND t.status NOT IN ('delegated', 'running', 'waiting_for_confirmation')
         AND NOT EXISTS (SELECT 1 FROM TaskExecutionEntity e WHERE e.taskId = t.id AND e.startedAt > :finishedAt)
         """
@@ -52,4 +54,10 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
         @Param("at") at: Instant,
         @Param("finishedAt") finishedAt: Instant,
     )
+
+    /** Resultatet kom med i chat-svaret. Et nytt forsøk som allerede er i gang, venter fortsatt på sitt svar. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE SecretaryTaskEntity t SET t.followUpPending = false WHERE t.id = :id AND t.status IN ('done', 'failed')")
+    fun clearFollowUpPending(@Param("id") id: UUID)
 }
