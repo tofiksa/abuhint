@@ -49,10 +49,14 @@ class SecretaryTaskService(
     fun listTasks(clientChatId: String, userId: String): List<SecretaryTaskEntity> =
         taskRepository.findAllByChatIdAndUserIdOrderBySortOrderAsc(clientChatId, userId)
 
-    /** Det klienten får når den kobler seg til oppgavehendelsene. */
+    /** Det klienten får når den kobler seg til: alt uavsluttet, men bare det som nylig ble avsluttet. */
     @Transactional(readOnly = true)
-    fun snapshot(clientChatId: String, userId: String): SecretaryTaskSnapshot =
-        SecretaryTaskSnapshot(tasks = listTasks(clientChatId, userId).map { it.toView() })
+    fun snapshot(clientChatId: String, userId: String): SecretaryTaskSnapshot {
+        val oldestFinished = Instant.now().minus(SNAPSHOT_DAYS, ChronoUnit.DAYS)
+        val tasks = listTasks(clientChatId, userId)
+            .filter { it.status !in FINISHED_STATUSES || it.updatedAt >= oldestFinished }
+        return SecretaryTaskSnapshot(tasks = tasks.map { it.toView() })
+    }
 
     @Transactional(readOnly = true)
     fun getTask(taskId: UUID, userId: String): SecretaryTaskEntity? =
@@ -367,6 +371,10 @@ class SecretaryTaskService(
 
     companion object {
         const val RECOVERY_ERROR_MESSAGE = "Avbrutt pga. omstart av tjenesten"
+
+        private const val SNAPSHOT_DAYS = 30L
+
+        private val FINISHED_STATUSES = setOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
 
         /** Statuser sekretæren kan sette selv mens den planlegger. Resten styres av livssyklusen. */
         private val PLANNING_STATUSES = setOf(

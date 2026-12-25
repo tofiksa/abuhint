@@ -441,6 +441,26 @@ class SecretaryTaskServiceTest {
         assertEquals(before, snapshotTask())
     }
 
+    @Test
+    fun `øyeblikksbildet har avsluttede oppgaver fra de siste 30 dagene`() {
+        val recent = listOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(29)) }
+        val old = listOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(31)) }
+
+        assertEquals(recent.map { it.id.toString() }.toSet(), snapshotIds())
+        // Sekretæren selv ser fortsatt alt.
+        assertEquals((recent + old).map { it.id }.toSet(), service().listTasks("c1", "u1").map { it.id }.toSet())
+    }
+
+    @Test
+    fun `øyeblikksbildet har uavsluttede oppgaver uansett alder`() {
+        val unfinished = (SecretaryTaskStatus.entries - SecretaryTaskStatus.done - SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(365)) }
+
+        assertEquals(unfinished.map { it.id.toString() }.toSet(), snapshotIds())
+    }
+
     /** Holder workeren igjen til delegeringen har gått i bakgrunnen, og venter på oppfølgingssvaret. */
     private fun delegateInBackground(task: SecretaryTaskEntity, work: () -> String): SecretaryAssistantMessageEvent {
         events.clear()
@@ -459,10 +479,15 @@ class SecretaryTaskServiceTest {
 
     private fun snapshotTask(): SecretaryTaskView = service().snapshot("c1", "u1").tasks.single()
 
+    private fun snapshotIds(): Set<String> = service().snapshot("c1", "u1").tasks.map { it.id }.toSet()
+
+    private fun daysAgo(days: Long): Instant = Instant.now().minus(days, ChronoUnit.DAYS)
+
     private fun saveTask(
         status: SecretaryTaskStatus = SecretaryTaskStatus.ready,
         assignedAgentId: String = AgentRegistry.IDs.RESEARCH,
         requiresConfirmation: Boolean = false,
+        updatedAt: Instant = Instant.now(),
     ): SecretaryTaskEntity = taskRepository.save(
         SecretaryTaskEntity(
             id = UUID.randomUUID(),
@@ -477,6 +502,7 @@ class SecretaryTaskServiceTest {
             errorMessage = null,
             requiresConfirmation = requiresConfirmation,
             acceptanceCriteria = null,
+            updatedAt = updatedAt,
         ),
     )
 
