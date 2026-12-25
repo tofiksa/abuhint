@@ -45,15 +45,20 @@ class SecretaryFollowUpService(
 
         val reply = try {
             // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
-            askSecretary(task, event.context).ifBlank { fallbackText(task) }
+            askSecretary(task, event.context).ifBlank { task.fallbackFollowUpText() }
         } catch (e: Exception) {
             log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
-            fallbackText(task)
+            task.fallbackFollowUpText()
         }
 
         // Databasen og hendelsen må ha samme presisjon, ellers tror klienten at det er to ulike svar.
         val at = Instant.now().truncatedTo(ChronoUnit.MILLIS)
-        taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
+        try {
+            taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
+        } catch (e: Exception) {
+            // Tilkoblede klienter får svaret likevel. Resten får det etter neste omstart, siden oppgaven fortsatt venter på svar.
+            log.error("Could not save follow-up for task {}; sending it anyway", task.id, e)
+        }
         eventPublisher.publishEvent(
             SecretaryAssistantMessageEvent(
                 taskId = task.id.toString(),
@@ -102,11 +107,4 @@ class SecretaryFollowUpService(
             appendLine(task.resultSummary.orEmpty())
         }
     }.trim()
-
-    private fun fallbackText(task: SecretaryTaskEntity): String =
-        if (task.status == SecretaryTaskStatus.failed) {
-            "Jeg fikk dessverre ikke svar på «${task.title}». Vil du at jeg prøver igjen?"
-        } else {
-            task.resultSummary?.takeIf { it.isNotBlank() } ?: "«${task.title}» er ferdig."
-        }
 }

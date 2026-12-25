@@ -67,4 +67,16 @@ class SecretaryTaskEntity(
 
     @Column(name = "follow_up_at")
     var followUpAt: Instant? = null,
-)
+
+    /** Skiller en oppgave som mistet svaret sitt, fra en der resultatet kom med i chat-svaret. */
+    @Column(name = "follow_up_pending", nullable = false)
+    var followUpPending: Boolean = false,
+) {
+    /** Oppfølgingssvaret når sekretæren ikke kan formulere det selv. */
+    fun fallbackFollowUpText(): String =
+        if (status == SecretaryTaskStatus.failed) {
+            "Jeg fikk dessverre ikke svar på «$title». Vil du at jeg prøver igjen?"
+        } else {
+            resultSummary?.takeIf { it.isNotBlank() } ?: "«$title» er ferdig."
+        }
+}
