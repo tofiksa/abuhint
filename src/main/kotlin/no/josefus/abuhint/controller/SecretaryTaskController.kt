@@ -74,7 +74,7 @@ class SecretaryTaskController(
     fun taskEvents(@RequestParam chatId: String): SseEmitter {
         val userId = authenticatedUserId()
         return eventHub.subscribe(chatId, userId, TASK_EVENT_TIMEOUT_MS) {
-            SecretaryTaskSnapshot(tasks = taskService.listTasks(chatId, userId).map { it.toView() })
+            taskService.snapshot(chatId, userId)
         }
     }
 

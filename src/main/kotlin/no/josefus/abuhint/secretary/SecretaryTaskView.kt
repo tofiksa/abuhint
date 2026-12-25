@@ -1,5 +1,7 @@
 package no.josefus.abuhint.secretary
 
+import java.time.Instant
+
 data class SecretaryTaskView(
     val id: String,
     val chatId: String,
@@ -13,6 +15,8 @@ data class SecretaryTaskView(
     val requiresConfirmation: Boolean,
     val acceptanceCriteria: String?,
     val sortOrder: Int,
+    val followUpText: String?,
+    val followUpAt: Instant?,
 )
 
 data class SecretaryTaskSnapshot(
@@ -33,4 +37,6 @@ fun SecretaryTaskEntity.toView() = SecretaryTaskView(
     requiresConfirmation = requiresConfirmation,
     acceptanceCriteria = acceptanceCriteria,
     sortOrder = sortOrder,
+    followUpText = followUpText,
+    followUpAt = followUpAt,
 )

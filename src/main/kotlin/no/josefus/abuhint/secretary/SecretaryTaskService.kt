@@ -12,6 +12,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -47,6 +48,15 @@ class SecretaryTaskService(
     @Transactional(readOnly = true)
     fun listTasks(clientChatId: String, userId: String): List<SecretaryTaskEntity> =
         taskRepository.findAllByChatIdAndUserIdOrderBySortOrderAsc(clientChatId, userId)
+
+    /** Det klienten får når den kobler seg til: alt uavsluttet, men bare det som nylig ble avsluttet. */
+    @Transactional(readOnly = true)
+    fun snapshot(clientChatId: String, userId: String): SecretaryTaskSnapshot {
+        val oldestFinished = Instant.now().minus(FINISHED_TASK_DAYS, ChronoUnit.DAYS)
+        val tasks = listTasks(clientChatId, userId)
+            .filter { !it.status.isFinished() || it.updatedAt >= oldestFinished }
+        return SecretaryTaskSnapshot(tasks = tasks.map { it.toView() })
+    }
 
     @Transactional(readOnly = true)
     fun getTask(taskId: UUID, userId: String): SecretaryTaskEntity? =
@@ -160,6 +170,9 @@ class SecretaryTaskService(
         }
         task.status = SecretaryTaskStatus.delegated
         task.updatedAt = now
+        // Objektet ble lest før claimen, og ville ellers lagret det gamle svaret på nytt.
+        task.followUpText = null
+        task.followUpAt = null
 
         val execution = try {
             startExecution(task, userId, agentId, confirmedByUser)
@@ -188,17 +201,23 @@ class SecretaryTaskService(
         }
     }
 
-    /** Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger. */
+    /**
+     * Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger.
+     * Brukeren får en fast tekst som oppfølgingssvar, så oppstarten ikke venter på språkmodellen.
+     */
     @EventListener(ApplicationReadyEvent::class)
     @Transactional
     fun recoverInterruptedWork() {
-        val now = Instant.now()
+        // Millisekunder, som i SecretaryFollowUpService, så klienten får samme presisjon på alle oppfølgingssvar.
+        val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
 
         val staleTasks = taskRepository.findAllByStatusIn(STALE_TASK_STATUSES)
         staleTasks.forEach { task ->
             task.status = SecretaryTaskStatus.failed
             task.errorMessage = RECOVERY_ERROR_MESSAGE
             task.updatedAt = now
+            task.followUpText = RECOVERY_ERROR_MESSAGE
+            task.followUpAt = now
         }
         taskRepository.saveAll(staleTasks)
 
@@ -353,6 +372,9 @@ class SecretaryTaskService(
 
     companion object {
         const val RECOVERY_ERROR_MESSAGE = "Avbrutt pga. omstart av tjenesten"
+
+        /** Hvor lenge avsluttede oppgaver er med i øyeblikksbildet. */
+        private const val FINISHED_TASK_DAYS = 30L
 
         /** Statuser sekretæren kan sette selv mens den planlegger. Resten styres av livssyklusen. */
         private val PLANNING_STATUSES = setOf(

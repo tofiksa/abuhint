@@ -1,15 +1,21 @@
 package no.josefus.abuhint.secretary
 
 import no.josefus.abuhint.agent.AgentRegistry
+import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argThat
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
@@ -22,6 +28,7 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -36,7 +43,7 @@ import kotlin.test.assertTrue
 
 /**
  * Tester livssyklusen gjennom interfacet til [SecretaryTaskService] mot en ekte H2-database.
- * Bare workeren er mocket, siden den kaller eksterne LLM-er.
+ * Bare workeren og sekretæren er mocket, siden de kaller eksterne LLM-er.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -54,7 +61,15 @@ class SecretaryTaskServiceTest {
 
     private val worker = mock<WorkerExecutionService>()
     private val events = CopyOnWriteArrayList<Any>()
-    private val eventPublisher = ApplicationEventPublisher { events.add(it) }
+    private val assistant = mock<SecretaryAssistant> {
+        on { chat(any(), any(), any(), any(), any()) } doReturn "Svar fra sekretæren"
+    }
+    private val eventPublisher: ApplicationEventPublisher = ApplicationEventPublisher { event ->
+        events.add(event)
+        if (event is SecretaryTaskBackgroundCompletedEvent) followUpService.on(event)
+    }
+    // Lazy fordi oppfølgingstjenesten og eventPublisher trenger hverandre.
+    private val followUpService: SecretaryFollowUpService by lazy { SecretaryFollowUpService(assistant, taskRepository, eventPublisher) }
     private val executors = mutableListOf<ExecutorService>()
 
     @AfterEach
@@ -130,6 +145,127 @@ class SecretaryTaskServiceTest {
         assertEquals(SecretaryTaskStatus.done, stored.status)
         assertEquals("slow result", stored.resultSummary)
         assertEquals(listOf("task.running", "task.done"), taskEventTypes())
+    }
+
+    @Test
+    fun `ferdig oppgave får oppfølgingssvar i øyeblikksbildet`() {
+        val task = saveTask()
+
+        val message = delegateInBackground(task) { "Sol og 12 grader" }
+
+        verify(assistant).chat(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
+        assertEquals("Svar fra sekretæren", message.text)
+        assertEquals(listOf(task.id.toString(), "c1", "u1"), listOf(message.taskId, message.chatId, message.userId))
+        val view = snapshotTask()
+        assertEquals("Svar fra sekretæren", view.followUpText)
+        assertEquals(message.at, view.followUpAt)
+        assertEquals(message.at.truncatedTo(ChronoUnit.MILLIS), message.at)
+        assertEquals("done", view.status)
+    }
+
+    @Test
+    fun `feilet oppgave får oppfølgingssvar i øyeblikksbildet`() {
+        val task = saveTask()
+
+        delegateInBackground(task) { error("Fant ingen kilder") }
+
+        verify(assistant).chat(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
+        assertEquals("Svar fra sekretæren", snapshotTask().followUpText)
+    }
+
+    @Test
+    fun `oppfølgingssvaret er lagret før det sendes`() {
+        val task = saveTask()
+        val storedWhenSent = CopyOnWriteArrayList<String?>()
+        val publisher = ApplicationEventPublisher { storedWhenSent.add(snapshotTask().followUpText) }
+        task.status = SecretaryTaskStatus.done
+        taskRepository.save(task)
+
+        SecretaryFollowUpService(assistant, taskRepository, publisher)
+            .on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertEquals(listOf<String?>("Svar fra sekretæren"), storedWhenSent)
+    }
+
+    @Test
+    fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svikter`() {
+        whenever(assistant.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+
+        delegateInBackground(saveTask()) { "Sol og 12 grader" }
+
+        assertEquals("Sol og 12 grader", snapshotTask().followUpText)
+    }
+
+    @Test
+    fun `feilet oppgave får fast oppfølgingssvar når språkmodellen svikter`() {
+        whenever(assistant.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+
+        delegateInBackground(saveTask()) { error("Fant ingen kilder") }
+
+        assertEquals("Jeg fikk dessverre ikke svar på «Research». Vil du at jeg prøver igjen?", snapshotTask().followUpText)
+    }
+
+    @Test
+    fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svarer tomt`() {
+        whenever(assistant.chat(any(), any(), any(), any(), any())).thenReturn(" ")
+
+        val message = delegateInBackground(saveTask()) { "Sol og 12 grader" }
+
+        assertEquals("Sol og 12 grader", message.text)
+        assertEquals("Sol og 12 grader", snapshotTask().followUpText)
+    }
+
+    @Test
+    fun `svar om et gammelt forsøk lagres ikke når et nytt er ferdig`() {
+        val task = saveTask()
+        val results = ArrayDeque(listOf({ error("Fant ingen kilder") }, { "Tre kilder" }))
+        whenever(assistant.chat(any(), any(), any(), any(), any())).thenAnswer {
+            // Brukeren ber om et nytt forsøk mens sekretæren formulerer svaret om det forrige.
+            service().delegateTask(task.id, "u1", baseContext())
+            "Det feilet"
+        }
+
+        val message = delegateInBackground(task) { results.removeFirst()() }
+
+        assertEquals("Det feilet", message.text)
+        val view = snapshotTask()
+        assertEquals("done", view.status)
+        assertNull(view.followUpText)
+    }
+
+    @Test
+    fun `nytt forsøk erstatter det forrige oppfølgingssvaret`() {
+        val task = saveTask()
+        whenever(assistant.chat(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
+        delegateInBackground(task) { error("Fant ingen kilder") }
+
+        val second = delegateInBackground(task) { "Tre kilder" }
+
+        val view = snapshotTask()
+        assertEquals("Nå gikk det", view.followUpText)
+        assertEquals(second.at, view.followUpAt)
+    }
+
+    @Test
+    fun `oppgave som blir ferdig før chat-svaret, har ikke oppfølgingssvar`() {
+        // Også når et tidligere forsøk fikk et: det gamle svaret gjelder ikke lenger.
+        val task = saveTask()
+        delegateInBackground(task) { error("Fant ingen kilder") }
+        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
+
+        service().delegateTask(task.id, "u1", baseContext())
+
+        val view = snapshotTask()
+        assertEquals("done", view.status)
+        assertNull(view.followUpText)
+        assertNull(view.followUpAt)
+    }
+
+    @Test
+    fun `andre brukere ser ikke oppfølgingssvaret`() {
+        delegateInBackground(saveTask()) { "Sol og 12 grader" }
+
+        assertTrue(service().snapshot("c1", "u2").tasks.isEmpty())
     }
 
     @Test
@@ -307,10 +443,81 @@ class SecretaryTaskServiceTest {
         assertTrue(checkNotNull(recoveredExecution.durationMs) >= 0)
     }
 
+    @Test
+    fun `oppgaver avbrutt av omstart får beskjed i øyeblikksbildet`() {
+        saveTask(status = SecretaryTaskStatus.running)
+        saveTask(status = SecretaryTaskStatus.delegated)
+
+        service().recoverInterruptedWork()
+
+        val tasks = service().snapshot("c1", "u1").tasks
+        assertEquals(2, tasks.size)
+        tasks.forEach { task ->
+            assertEquals("Avbrutt pga. omstart av tjenesten", task.followUpText)
+            val at = checkNotNull(task.followUpAt)
+            assertEquals(at.truncatedTo(ChronoUnit.MILLIS), at)
+        }
+        verifyNoInteractions(assistant)
+    }
+
+    @Test
+    fun `oppgaver som ikke var i gang, er uendret etter omstart`() {
+        saveTask(status = SecretaryTaskStatus.ready)
+        delegateInBackground(saveTask()) { "Sol og 12 grader" }
+        val before = service().snapshot("c1", "u1")
+
+        service().recoverInterruptedWork()
+
+        assertEquals(before, service().snapshot("c1", "u1"))
+    }
+
+    @Test
+    fun `øyeblikksbildet har avsluttede oppgaver fra de siste 30 dagene`() {
+        val recent = listOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(29)) }
+        val old = listOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(31)) }
+
+        assertEquals(recent.map { it.id.toString() }.toSet(), snapshotIds())
+        // Sekretæren selv ser fortsatt alt.
+        assertEquals((recent + old).map { it.id }.toSet(), service().listTasks("c1", "u1").map { it.id }.toSet())
+    }
+
+    @Test
+    fun `øyeblikksbildet har uavsluttede oppgaver uansett alder`() {
+        val unfinished = (SecretaryTaskStatus.entries - SecretaryTaskStatus.done - SecretaryTaskStatus.failed)
+            .map { saveTask(status = it, updatedAt = daysAgo(365)) }
+
+        assertEquals(unfinished.map { it.id.toString() }.toSet(), snapshotIds())
+    }
+
+    /** Holder agenten igjen til delegeringen har gått i bakgrunnen, og venter på oppfølgingssvaret. */
+    private fun delegateInBackground(task: SecretaryTaskEntity, work: () -> String): SecretaryAssistantMessageEvent {
+        events.clear()
+        val releaseWorker = CountDownLatch(1)
+        doAnswer {
+            releaseWorker.await(1, TimeUnit.SECONDS)
+            work()
+        }.whenever(worker).run(any(), any(), any(), any(), any())
+        val service = service(SecretaryDelegationProperties(syncWaitMs = 5, workerTimeoutMs = 5_000), asyncExecutor())
+
+        assertTrue(service.delegateTask(task.id, "u1", baseContext()).backgrounded)
+        releaseWorker.countDown()
+        awaitEvent { it is SecretaryAssistantMessageEvent }
+        return events.filterIsInstance<SecretaryAssistantMessageEvent>().single()
+    }
+
+    private fun snapshotTask(): SecretaryTaskView = service().snapshot("c1", "u1").tasks.single()
+
+    private fun snapshotIds(): Set<String> = service().snapshot("c1", "u1").tasks.map { it.id }.toSet()
+
+    private fun daysAgo(days: Long): Instant = Instant.now().minus(days, ChronoUnit.DAYS)
+
     private fun saveTask(
         status: SecretaryTaskStatus = SecretaryTaskStatus.ready,
         assignedAgentId: String = AgentRegistry.IDs.RESEARCH,
         requiresConfirmation: Boolean = false,
+        updatedAt: Instant = Instant.now(),
     ): SecretaryTaskEntity = taskRepository.save(
         SecretaryTaskEntity(
             id = UUID.randomUUID(),
@@ -325,6 +532,7 @@ class SecretaryTaskServiceTest {
             errorMessage = null,
             requiresConfirmation = requiresConfirmation,
             acceptanceCriteria = null,
+            updatedAt = updatedAt,
         ),
     )
 

@@ -56,7 +56,7 @@ class SecretaryTaskEventHubTest {
         val owner = hub.subscribe("chat-a", "user-a", 1_000)
         val other = hub.subscribe("chat-a", "user-b", 1_000)
 
-        hub.on(SecretaryAssistantMessageEvent(taskId = "t1", chatId = "chat-a", userId = "user-a", text = "Svar"))
+        hub.on(SecretaryAssistantMessageEvent(taskId = "t1", chatId = "chat-a", userId = "user-a", text = "Svar", at = Instant.now()))
 
         val payloads = queuedPayloads(owner)
         assertIs<SecretaryAssistantMessageEvent>(payloads.last())

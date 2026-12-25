@@ -17,7 +17,7 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
 
     /**
      * Atomic claim before delegation: only one caller can move a task into [SecretaryTaskStatus.delegated]
-     * while it is not already delegated or running.
+     * while it is not already delegated or running. Clears the previous follow-up, which no longer applies.
      *
      * @return rows updated (0 if another delegation already owns the task).
      */
@@ -26,9 +26,30 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     @Query(
         """
         UPDATE SecretaryTaskEntity t
-        SET t.status = 'delegated', t.updatedAt = :now
+        SET t.status = 'delegated', t.updatedAt = :now, t.followUpText = NULL, t.followUpAt = NULL
         WHERE t.id = :id AND t.status NOT IN ('delegated', 'running')
         """
     )
     fun markDelegatedIfIdle(@Param("id") id: UUID, @Param("now") now: Instant): Int
+
+    /**
+     * Lagrer oppfølgingssvaret bare når det fortsatt gjelder siste forsøk. Oppgaven kan ha blitt delegert på nytt
+     * etter [finishedAt], mens sekretæren formulerte svaret.
+     */
+    @Transactional
+    @Modifying
+    @Query(
+        """
+        UPDATE SecretaryTaskEntity t
+        SET t.followUpText = :text, t.followUpAt = :at
+        WHERE t.id = :id AND t.status NOT IN ('delegated', 'running', 'waiting_for_confirmation')
+        AND NOT EXISTS (SELECT 1 FROM TaskExecutionEntity e WHERE e.taskId = t.id AND e.startedAt > :finishedAt)
+        """
+    )
+    fun saveFollowUp(
+        @Param("id") id: UUID,
+        @Param("text") text: String,
+        @Param("at") at: Instant,
+        @Param("finishedAt") finishedAt: Instant,
+    )
 }

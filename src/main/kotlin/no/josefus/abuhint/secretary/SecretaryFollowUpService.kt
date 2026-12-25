@@ -9,7 +9,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** Published when a task that the secretary had to background has finished (done or failed). */
@@ -21,7 +23,8 @@ data class SecretaryTaskBackgroundCompletedEvent(
 /**
  * Lets the secretary itself answer the user once a backgrounded task finishes, so the result arrives as a
  * normal secretary message instead of raw worker output. The result is fed into the secretary's chat memory
- * as an `[Oppgaveresultat]` system note, and the reply is pushed over SSE as [SecretaryAssistantMessageEvent].
+ * as an `[Oppgaveresultat]` system note, and the reply is stored on the task before it is pushed over SSE as
+ * [SecretaryAssistantMessageEvent], so clients that were offline find it in the snapshot.
  */
 @Service
 class SecretaryFollowUpService(
@@ -35,24 +38,29 @@ class SecretaryFollowUpService(
     @EventListener
     fun on(event: SecretaryTaskBackgroundCompletedEvent) {
         val task = taskRepository.findById(event.taskId).orElse(null) ?: return
-        if (task.status != SecretaryTaskStatus.done && task.status != SecretaryTaskStatus.failed) {
+        if (!task.status.isFinished()) {
             log.warn("Skipping follow-up for task {} in status {}", task.id, task.status)
             return
         }
 
         val reply = try {
-            askSecretary(task, event.context)
+            // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
+            askSecretary(task, event.context).ifBlank { fallbackText(task) }
         } catch (e: Exception) {
             log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
             fallbackText(task)
         }
 
+        // Databasen og hendelsen må ha samme presisjon, ellers tror klienten at det er to ulike svar.
+        val at = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+        taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
         eventPublisher.publishEvent(
             SecretaryAssistantMessageEvent(
                 taskId = task.id.toString(),
                 chatId = task.chatId,
                 userId = task.userId,
                 text = reply,
+                at = at,
             ),
         )
     }

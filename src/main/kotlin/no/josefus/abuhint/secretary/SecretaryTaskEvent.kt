@@ -43,5 +43,5 @@ data class SecretaryAssistantMessageEvent(
     override val userId: String,
     val text: String,
     val type: String = "assistant.message",
-    val at: Instant = Instant.now(),
+    val at: Instant,
 ) : SecretaryStreamEvent
