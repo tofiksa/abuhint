@@ -102,3 +102,17 @@ These are inferred from the codebase; keep changes consistent.
 - When adding new files, follow the existing package and directory layout.
 - Keep changes scoped; avoid formatting unrelated code.
 - If adding new external calls, wire them through services/configuration classes.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues in `tofiksa/abuhint` (public repo; unfixed vulnerabilities go in private security advisories instead). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
