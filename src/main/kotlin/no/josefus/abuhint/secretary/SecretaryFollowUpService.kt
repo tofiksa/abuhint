@@ -38,13 +38,14 @@ class SecretaryFollowUpService(
     @EventListener
     fun on(event: SecretaryTaskBackgroundCompletedEvent) {
         val task = taskRepository.findById(event.taskId).orElse(null) ?: return
-        if (task.status != SecretaryTaskStatus.done && task.status != SecretaryTaskStatus.failed) {
+        if (!task.status.isFinished()) {
             log.warn("Skipping follow-up for task {} in status {}", task.id, task.status)
             return
         }
 
         val reply = try {
-            askSecretary(task, event.context)
+            // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
+            askSecretary(task, event.context).ifBlank { fallbackText(task) }
         } catch (e: Exception) {
             log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
             fallbackText(task)
@@ -52,7 +53,7 @@ class SecretaryFollowUpService(
 
         // Databasen og hendelsen må ha samme presisjon, ellers tror klienten at det er to ulike svar.
         val at = Instant.now().truncatedTo(ChronoUnit.MILLIS)
-        taskRepository.saveFollowUp(task.id, reply, at)
+        taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
         eventPublisher.publishEvent(
             SecretaryAssistantMessageEvent(
                 taskId = task.id.toString(),
