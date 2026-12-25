@@ -111,7 +111,7 @@ class FamilieController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        val all = chatService.getChatHistory(chatId)
+        val all = chatService.getChatHistory(currentUserId(), chatId)
         val paged = all.drop(offset).take(limit).map { message ->
             val role = when (message) {
                 is UserMessage -> "USER"

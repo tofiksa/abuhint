@@ -77,8 +77,8 @@ class MemoryContextService(
         return concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
     }
 
-    fun getChatHistory(chatId: String): List<ChatMessage> =
-        concretePineconeChatMemoryStore.getMessages(chatId)
+    fun getChatHistory(memoryId: String): List<ChatMessage> =
+        concretePineconeChatMemoryStore.getMessages(memoryId)
 
     private fun getMessageText(message: ChatMessage): String = ChatMessageUtils.getMessageText(message)
 

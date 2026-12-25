@@ -1,9 +1,10 @@
 package no.josefus.abuhint.familie
 
+import no.josefus.abuhint.service.chatMemoryKey
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Maps LangChain4j chat memory id (same as API `chatId`) → authenticated user id (JWT subject)
+ * Maps LangChain4j chat memory id ([chatMemoryKey]) → authenticated user id (JWT subject)
  * for the duration of a Familieplanleggern request.
  *
  * Tool invocations often run on a worker thread where [SecurityContextHolder] is empty; the
@@ -11,15 +12,15 @@ import java.util.concurrent.ConcurrentHashMap
  * we can resolve OAuth credentials without relying on thread-local security state.
  */
 object FamilieUserChatRegistry {
-    private val chatIdToUserId = ConcurrentHashMap<String, String>()
+    private val memoryKeyToUserId = ConcurrentHashMap<String, String>()
 
-    fun bind(chatId: String, userId: String) {
-        chatIdToUserId[chatId] = userId
+    fun bind(memoryKey: String, userId: String) {
+        memoryKeyToUserId[memoryKey] = userId
     }
 
-    fun unbind(chatId: String) {
-        chatIdToUserId.remove(chatId)
+    fun unbind(memoryKey: String) {
+        memoryKeyToUserId.remove(memoryKey)
     }
 
-    fun userIdFor(chatId: String): String? = chatIdToUserId[chatId]
+    fun userIdFor(memoryKey: String): String? = memoryKeyToUserId[memoryKey]
 }

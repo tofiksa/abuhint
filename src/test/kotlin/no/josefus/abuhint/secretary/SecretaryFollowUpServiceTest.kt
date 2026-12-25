@@ -31,12 +31,12 @@ class SecretaryFollowUpServiceTest {
     fun `done task is answered by the secretary and pushed as assistant message`() {
         val task = task(SecretaryTaskStatus.done, resultSummary = "Sol og 12 grader")
         whenever(repository.findById(task.id)).thenReturn(Optional.of(task))
-        whenever(assistant.chat(eq("chat-a"), any(), any(), any(), any())).thenReturn("Neste uke blir det sol.")
+        whenever(assistant.chat(eq("2:u1:chat-a"), any(), any(), any(), any())).thenReturn("Neste uke blir det sol.")
 
         service.on(SecretaryTaskBackgroundCompletedEvent(task.id, context))
 
         val note = argumentCaptor<String>()
-        verify(assistant).chat(eq("chat-a"), note.capture(), any(), any(), any())
+        verify(assistant).chat(eq("2:u1:chat-a"), note.capture(), any(), any(), any())
         assertTrue(note.firstValue.startsWith("[Oppgaveresultat]"))
         assertTrue(note.firstValue.contains("Sol og 12 grader"))
 

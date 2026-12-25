@@ -187,6 +187,28 @@ class SecretaryStreamingContextTest {
     }
 
     @Test
+    fun `sekretæren bruker minnet til innlogget bruker`() {
+        val memoryIds = mutableListOf<Any>()
+        val recordingAssistant = AiServices.builder(SecretaryAssistant::class.java)
+            .chatModel(object : ChatModel {
+                override fun doChat(request: ChatRequest): ChatResponse = response(AiMessage.from("Hei!"))
+            })
+            .streamingChatModel(model)
+            .chatMemoryProvider { memoryId ->
+                memoryIds.add(memoryId)
+                MessageWindowChatMemory.withMaxMessages(10)
+            }
+            .build()
+        SecurityContextHolder.getContext().authentication =
+            UsernamePasswordAuthenticationToken("bob", null, emptyList())
+
+        SecretaryController(recordingAssistant).chat("alice", "web", UserChatRequest("Hei"))
+        SecretaryController(recordingAssistant).chatStream("alice", "web", UserChatRequest("Hei"))
+
+        assertEquals(setOf<Any>("3:bob:alice"), memoryIds.toSet())
+    }
+
+    @Test
     fun `tool rejects missing invocation identity even when thread has another user`() {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("unrelated-user", null, emptyList())

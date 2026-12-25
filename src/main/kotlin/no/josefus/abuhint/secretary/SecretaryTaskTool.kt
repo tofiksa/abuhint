@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import dev.langchain4j.agent.tool.P
 import dev.langchain4j.agent.tool.Tool
-import dev.langchain4j.agent.tool.ToolMemoryId
 import dev.langchain4j.invocation.InvocationParameters
 import org.springframework.stereotype.Component
 import java.util.UUID
@@ -20,21 +19,21 @@ class SecretaryTaskTool(
     private fun userId(parameters: InvocationParameters): String =
         SecretaryInvocationContext.require(parameters).userId
 
-    private fun clientChatId(memoryId: String): String = SecretaryChatIds.clientChatIdFromMemory(memoryId)
+    private fun chatId(parameters: InvocationParameters): String =
+        SecretaryInvocationContext.require(parameters).chatId
 
     @Tool("List alle oppgaver for denne samtalen som JSON.")
-    fun listSecretaryTasks(@ToolMemoryId memoryId: String, parameters: InvocationParameters): String {
-        val tasks = taskService.listTasks(clientChatId(memoryId), userId(parameters))
+    fun listSecretaryTasks(parameters: InvocationParameters): String {
+        val tasks = taskService.listTasks(chatId(parameters), userId(parameters))
         return json.writeValueAsString(tasks.map { it.toView() })
     }
 
     @Tool("Oppsummer todo-listen som lesbar tekst for brukeren.")
-    fun summarizeSecretaryTaskList(@ToolMemoryId memoryId: String, parameters: InvocationParameters): String =
-        taskService.summarizeList(clientChatId(memoryId), userId(parameters))
+    fun summarizeSecretaryTaskList(parameters: InvocationParameters): String =
+        taskService.summarizeList(chatId(parameters), userId(parameters))
 
     @Tool("Opprett en ny oppgave. status settes til proposed. assignedAgentId er valgfritt (research|delivery|github|coach|tech|calendar).")
     fun createSecretaryTask(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Kort tittel") title: String,
         @P("Beskrivelse") description: String?,
@@ -44,7 +43,7 @@ class SecretaryTaskTool(
     ): String {
         val created = taskService.createTask(
             userId = userId(parameters),
-            clientChatId = clientChatId(memoryId),
+            clientChatId = chatId(parameters),
             title = title,
             description = description,
             assignedAgentId = assignedAgentId,
@@ -56,7 +55,6 @@ class SecretaryTaskTool(
 
     @Tool("Oppdater en oppgave. taskId er UUID. status kan være proposed|blocked|ready; resten settes av delegateSecretaryTask og markSecretaryTaskDone.")
     fun updateSecretaryTask(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
         @P("Valgfri ny status") status: String?,
@@ -85,24 +83,21 @@ class SecretaryTaskTool(
 
     @Tool("Sett status ready. Bruk kun som mellomsteg før delegateSecretaryTask i samme tur — ikke la oppgaven bli liggende på ready når brukeren venter på svar.")
     fun markSecretaryTaskReady(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
     ): String =
-        updateSecretaryTask(memoryId, parameters, taskId, SecretaryTaskStatus.ready.name, null, null, null, null, null, null)
+        updateSecretaryTask(parameters, taskId, SecretaryTaskStatus.ready.name, null, null, null, null, null, null)
 
     @Tool("Sett status blocked og beskriv årsak i beskrivelse ved behov.")
     fun markSecretaryTaskBlocked(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
         @P("Kort hvorfor blokkert") reason: String,
     ): String =
-        updateSecretaryTask(memoryId, parameters, taskId, SecretaryTaskStatus.blocked.name, null, reason, null, null, null, null)
+        updateSecretaryTask(parameters, taskId, SecretaryTaskStatus.blocked.name, null, reason, null, null, null, null)
 
     @Tool("Marker oppgave som ferdig manuelt (uten worker).")
     fun markSecretaryTaskDone(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
     ): String {
@@ -113,7 +108,6 @@ class SecretaryTaskTool(
 
     @Tool("Delegér oppgaven til valgt worker. Venter kort; returnerer enten status=done med resultSummary, eller status=running med backgrounded=true hvis workeren fortsatt jobber.")
     fun delegateSecretaryTask(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
     ): String {
@@ -127,7 +121,6 @@ class SecretaryTaskTool(
 
     @Tool("Hent én oppgave som JSON.")
     fun getSecretaryTask(
-        @ToolMemoryId memoryId: String,
         parameters: InvocationParameters,
         @P("Task UUID") taskId: String,
     ): String {

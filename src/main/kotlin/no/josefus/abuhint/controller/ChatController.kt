@@ -137,7 +137,7 @@ class ChatController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        val allMessages = chatService.getChatHistory(chatId)
+        val allMessages = chatService.getChatHistory(currentUserId(), chatId)
         val paged = allMessages.drop(offset).take(limit)
         val historyMessages = paged.map { message ->
             val role = when (message) {
