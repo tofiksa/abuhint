@@ -8,5 +8,7 @@ enum class SecretaryTaskStatus {
     waiting_for_confirmation,
     running,
     done,
-    failed,
+    failed;
+
+    fun isFinished(): Boolean = this == done || this == failed
 }

@@ -32,9 +32,24 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     )
     fun markDelegatedIfIdle(@Param("id") id: UUID, @Param("now") now: Instant): Int
 
-    /** Oppdaterer bare oppfølgingssvaret, så et nytt forsøk som startet imens ikke får statusen sin overskrevet. */
+    /**
+     * Lagrer oppfølgingssvaret bare når det fortsatt gjelder siste forsøk. Oppgaven kan ha blitt delegert på nytt
+     * etter [finishedAt], mens sekretæren formulerte svaret.
+     */
     @Transactional
     @Modifying
-    @Query("UPDATE SecretaryTaskEntity t SET t.followUpText = :text, t.followUpAt = :at WHERE t.id = :id")
-    fun saveFollowUp(@Param("id") id: UUID, @Param("text") text: String, @Param("at") at: Instant)
+    @Query(
+        """
+        UPDATE SecretaryTaskEntity t
+        SET t.followUpText = :text, t.followUpAt = :at
+        WHERE t.id = :id AND t.status NOT IN ('delegated', 'running', 'waiting_for_confirmation')
+        AND NOT EXISTS (SELECT 1 FROM TaskExecutionEntity e WHERE e.taskId = t.id AND e.startedAt > :finishedAt)
+        """
+    )
+    fun saveFollowUp(
+        @Param("id") id: UUID,
+        @Param("text") text: String,
+        @Param("at") at: Instant,
+        @Param("finishedAt") finishedAt: Instant,
+    )
 }

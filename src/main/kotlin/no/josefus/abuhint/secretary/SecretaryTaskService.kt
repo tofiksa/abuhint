@@ -52,9 +52,9 @@ class SecretaryTaskService(
     /** Det klienten får når den kobler seg til: alt uavsluttet, men bare det som nylig ble avsluttet. */
     @Transactional(readOnly = true)
     fun snapshot(clientChatId: String, userId: String): SecretaryTaskSnapshot {
-        val oldestFinished = Instant.now().minus(SNAPSHOT_DAYS, ChronoUnit.DAYS)
+        val oldestFinished = Instant.now().minus(FINISHED_TASK_DAYS, ChronoUnit.DAYS)
         val tasks = listTasks(clientChatId, userId)
-            .filter { it.status !in FINISHED_STATUSES || it.updatedAt >= oldestFinished }
+            .filter { !it.status.isFinished() || it.updatedAt >= oldestFinished }
         return SecretaryTaskSnapshot(tasks = tasks.map { it.toView() })
     }
 
@@ -170,6 +170,7 @@ class SecretaryTaskService(
         }
         task.status = SecretaryTaskStatus.delegated
         task.updatedAt = now
+        // Objektet ble lest før claimen, og ville ellers lagret det gamle svaret på nytt.
         task.followUpText = null
         task.followUpAt = null
 
@@ -207,7 +208,7 @@ class SecretaryTaskService(
     @EventListener(ApplicationReadyEvent::class)
     @Transactional
     fun recoverInterruptedWork() {
-        // Millisekunder, som for andre oppfølgingssvar.
+        // Millisekunder, som i SecretaryFollowUpService, så klienten får samme presisjon på alle oppfølgingssvar.
         val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
 
         val staleTasks = taskRepository.findAllByStatusIn(STALE_TASK_STATUSES)
@@ -372,9 +373,8 @@ class SecretaryTaskService(
     companion object {
         const val RECOVERY_ERROR_MESSAGE = "Avbrutt pga. omstart av tjenesten"
 
-        private const val SNAPSHOT_DAYS = 30L
-
-        private val FINISHED_STATUSES = setOf(SecretaryTaskStatus.done, SecretaryTaskStatus.failed)
+        /** Hvor lenge avsluttede oppgaver er med i øyeblikksbildet. */
+        private const val FINISHED_TASK_DAYS = 30L
 
         /** Statuser sekretæren kan sette selv mens den planlegger. Resten styres av livssyklusen. */
         private val PLANNING_STATUSES = setOf(
