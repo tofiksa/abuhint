@@ -1,23 +1,20 @@
 package no.josefus.abuhint.familie
 
-import dev.langchain4j.data.message.AiMessage
-import dev.langchain4j.data.message.SystemMessage
-import dev.langchain4j.data.message.UserMessage
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.tags.Tag
-import no.josefus.abuhint.dto.ChatHistoryMessage
+import no.josefus.abuhint.controller.ChatController
+import no.josefus.abuhint.controller.authenticatedUserId
+import no.josefus.abuhint.controller.chatHistoryResponse
+import no.josefus.abuhint.controller.chatReply
+import no.josefus.abuhint.controller.usageContext
 import no.josefus.abuhint.dto.ChatHistoryResponse
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
-import no.josefus.abuhint.controller.ChatController
-import no.josefus.abuhint.service.ChatMessageUtils
-import no.josefus.abuhint.service.TokenUsageContext
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -70,15 +67,15 @@ class FamilieController(
         val preconditionError = requireGoogleConnected()
         if (preconditionError != null) return preconditionError
         val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-        val userId = currentUserId()
+        val context = usageContext(sessionId, "FAMILIE", clientPlatform)
         val reply = chatService.processChat(
             sessionId,
             request.message,
-            userId,
+            context.userId,
             request.metadata,
-            usageContext(userId, sessionId, clientPlatform),
+            context,
         )
-        return ResponseEntity.ok(listOf(OpenAiCompatibleContentItem(type = "text", text = reply)))
+        return chatReply(reply)
     }
 
     @Operation(
@@ -94,13 +91,13 @@ class FamilieController(
         val preconditionError = requireGoogleConnected()
         if (preconditionError != null) return preconditionError
         val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-        val userId = currentUserId()
+        val context = usageContext(sessionId, "FAMILIE", clientPlatform)
         return chatService.processChatStream(
             sessionId,
             request.message,
-            userId,
+            context.userId,
             request.metadata,
-            usageContext(userId, sessionId, clientPlatform),
+            context,
         )
     }
 
@@ -111,44 +108,15 @@ class FamilieController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        val all = chatService.getChatHistory(currentUserId(), chatId)
-        val paged = all.drop(offset).take(limit).map { message ->
-            val role = when (message) {
-                is UserMessage -> "USER"
-                is AiMessage -> "AI"
-                is SystemMessage -> "SYSTEM"
-                else -> "UNKNOWN"
-            }
-            ChatHistoryMessage(role = role, content = ChatMessageUtils.getMessageText(message))
-        }
-        return ResponseEntity.ok(
-            ChatHistoryResponse(
-                chatId = chatId,
-                messages = paged,
-                total = all.size,
-                offset = offset,
-                limit = limit,
-            )
-        )
+        return chatHistoryResponse(chatId, chatService.getChatHistory(authenticatedUserId(), chatId), limit, offset)
     }
-
-    private fun currentUserId(): String =
-        SecurityContextHolder.getContext().authentication?.name
-            ?: throw IllegalStateException("No authenticated user in SecurityContext")
-
-    private fun usageContext(userId: String, chatId: String, clientPlatform: String?) = TokenUsageContext(
-        userId = userId,
-        chatId = chatId,
-        assistant = "FAMILIE",
-        clientPlatform = clientPlatform?.trim()?.takeIf { it.isNotBlank() } ?: "unknown",
-    )
 
     /**
      * Guard: the Familieplanleggern chat endpoints are useless without a Google connection,
      * so we return HTTP 412 Precondition Failed up front instead of letting the LLM flounder.
      */
     private fun requireGoogleConnected(): ResponseEntity<List<OpenAiCompatibleContentItem>>? {
-        val credentials = credentialStore.load(currentUserId())
+        val credentials = credentialStore.load(authenticatedUserId())
         if (credentials != null) return null
         val body = listOf(
             OpenAiCompatibleContentItem(

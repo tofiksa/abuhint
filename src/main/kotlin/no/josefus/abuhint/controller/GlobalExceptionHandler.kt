@@ -4,8 +4,10 @@ import io.jsonwebtoken.ExpiredJwtException
 import io.jsonwebtoken.security.SignatureException
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.AccessDeniedException
+import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ControllerAdvice
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.client.HttpClientErrorException
@@ -21,10 +23,12 @@ class GlobalExceptionHandler {
 
     data class ErrorResponse(val error: String, val code: String)
 
-    @ExceptionHandler(IllegalArgumentException::class)
-    fun handleBadRequest(ex: IllegalArgumentException): ResponseEntity<ErrorResponse> {
+    @ExceptionHandler(IllegalArgumentException::class, MissingServletRequestParameterException::class)
+    fun handleBadRequest(ex: Exception): ResponseEntity<ErrorResponse> {
         log.warn("Bad request: {}", ex.message)
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            // Uten fast type kan ikke feilen skrives til klienter som bare godtar text/event-stream.
+            .contentType(MediaType.APPLICATION_JSON)
             .body(ErrorResponse(error = ex.message ?: "Invalid request", code = "BAD_REQUEST"))
     }
 

@@ -13,12 +13,10 @@ import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
 import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.secretary.SecretaryInvocationContext
 import no.josefus.abuhint.service.ChatIdContextHolder
-import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
 import no.josefus.abuhint.service.chatMemoryKey
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -41,15 +39,15 @@ class SecretaryController(
     @Operation(
         summary = "Send melding til sekretær-assistenten",
         description = """
-            Sender en melding til sekretær-agenten som planlegger oppgaver og delegerer til arbeidere.
-            Send med chatId for å fortsette en eksisterende samtale.
+            Sender en melding til sekretæren, som planlegger oppgaver og delegerer dem til agenter.
+            Bruk samme chatId for å fortsette en eksisterende samtale.
         """,
         parameters = [
             Parameter(
                 name = "chatId",
-                description = "Valgfri samtale-ID (UUID) for å opprettholde kontekst.",
+                description = "Samtale-ID (UUID) som klienten lager og gjenbruker i samtalen.",
                 example = "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-                required = false,
+                required = true,
             ),
         ],
         responses = [
@@ -64,28 +62,26 @@ class SecretaryController(
     )
     @PostMapping("/chat", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun chat(
-        @RequestParam(required = false) chatId: String?,
+        @RequestParam chatId: String,
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): ResponseEntity<List<OpenAiCompatibleContentItem>> {
-        val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val uuid = UUID.randomUUID().toString()
         val dateTime = LocalDateTime.now().toString()
-        val ctx = usageContext(sessionId, clientPlatform)
+        val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
 
-        ChatIdContextHolder.set(sessionId)
+        ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(ctx)
         val reply = try {
             secretaryAssistant.chat(
-                chatMemoryKey(ctx.userId, sessionId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+                chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
             )
         } finally {
             ChatIdContextHolder.clear()
             TokenUsageContextHolder.clear()
         }
 
-        val contentItems = listOf(OpenAiCompatibleContentItem(type = "text", text = reply))
-        return ResponseEntity.ok(contentItems)
+        return chatReply(reply)
     }
 
     @Operation(
@@ -94,18 +90,17 @@ class SecretaryController(
     )
     @PostMapping("/chat/stream", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun chatStream(
-        @RequestParam(required = false) chatId: String?,
+        @RequestParam chatId: String,
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): SseEmitter {
-        val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val uuid = UUID.randomUUID().toString()
         val dateTime = LocalDateTime.now().toString()
-        val ctx = usageContext(sessionId, clientPlatform)
+        val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
 
         val emitter = SseEmitter(120_000L)
         val tokenStream = secretaryAssistant.chatStream(
-            chatMemoryKey(ctx.userId, sessionId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+            chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
         )
 
         tokenStream
@@ -134,7 +129,7 @@ class SecretaryController(
                 }
             }
 
-        ChatIdContextHolder.set(sessionId)
+        ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(ctx)
         try {
             tokenStream.start()
@@ -145,20 +140,12 @@ class SecretaryController(
         }
 
         emitter.onTimeout {
-            log.warn("Secretary SSE stream timed out for chatId=$sessionId")
+            log.warn("Secretary SSE stream timed out for chatId=$chatId")
         }
         emitter.onError {
-            log.debug("Secretary SSE emitter error for chatId=$sessionId: ${it.message}")
+            log.debug("Secretary SSE emitter error for chatId=$chatId: ${it.message}")
         }
 
         return emitter
     }
-
-    private fun usageContext(chatId: String, clientPlatform: String?) = TokenUsageContext(
-        userId = SecurityContextHolder.getContext().authentication?.name
-            ?: throw IllegalStateException("No authenticated user in SecurityContext"),
-        chatId = chatId,
-        assistant = "SECRETARY",
-        clientPlatform = clientPlatform?.trim()?.takeIf { it.isNotBlank() } ?: "unknown",
-    )
 }

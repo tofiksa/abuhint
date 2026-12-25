@@ -3,12 +3,12 @@ package no.josefus.abuhint.familie
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
+import no.josefus.abuhint.controller.authenticatedUserId
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
@@ -39,7 +39,7 @@ class GoogleOAuthController(
         @Parameter(description = "Settes til `web` for Next.js/SPA; utelates for mobil (deep link).")
         @RequestParam(required = false) client: String?,
     ): ResponseEntity<StartResponse> {
-        val userId = currentUserId()
+        val userId = authenticatedUserId()
         val returnChannel = when (client?.lowercase()) {
             "web" -> {
                 if (properties.webOAuthSuccessUri.isBlank()) {
@@ -115,7 +115,7 @@ class GoogleOAuthController(
     @Operation(summary = "Hent tilkoblingsstatus", description = "Brukes av Android-appen for å vise om brukeren har koblet til Google.")
     @GetMapping("/status", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun status(): ResponseEntity<StatusResponse> {
-        val userId = currentUserId()
+        val userId = authenticatedUserId()
         val credentials = credentialStore.load(userId)
         return ResponseEntity.ok(
             StatusResponse(
@@ -129,14 +129,8 @@ class GoogleOAuthController(
     @Operation(summary = "Koble fra Google", description = "Sletter lagrede OAuth-tokens for gjeldende bruker.")
     @DeleteMapping
     fun disconnect(): ResponseEntity<Void> {
-        credentialStore.delete(currentUserId())
+        credentialStore.delete(authenticatedUserId())
         return ResponseEntity.noContent().build()
-    }
-
-    private fun currentUserId(): String {
-        val auth = SecurityContextHolder.getContext().authentication
-            ?: throw IllegalStateException("No authenticated user in SecurityContext")
-        return auth.name
     }
 
     private fun postAuthBase(channel: OAuthReturnChannel?): String =

@@ -31,9 +31,6 @@ public class LangChain4jConfiguration {
     @Value("\${langchain4j.open-ai.chat-model.api-key}")
     lateinit var openaiapikey: String
 
-    @Value("\${langchain4j.open-ai.chat-model.model-name}")
-    lateinit var openAiModelName: String
-
     @Value("\${langchain4j.open-ai.embedding-model.model-name}")
     lateinit var embeddingModelName: String
 
@@ -112,11 +109,6 @@ public class LangChain4jConfiguration {
         @Value("\${resend.pptx-email-template:}") pptxEmailTemplate: String
     ): PowerPointEmailTool {
         return PowerPointEmailTool(emailService, powerPointGeneratorTool, pptxEmailTemplate)
-    }
-
-    @Bean(name = ["openAiTokenizer"])
-    fun openAiTokenizer(): Tokenizer {
-        return ModelAwareTokenizer(openAiModelName)
     }
 
     @Bean(name = ["geminiTokenizer"])

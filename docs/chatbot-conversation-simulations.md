@@ -23,7 +23,7 @@ Scenarios
 
 5) Cross-talk risk:
    - Input: Use empty chatId with unrelated topics across requests.
-   - Expected: Isolation per session; actual: shared `startup` namespace may leak context between users.
+   - Expected: 400 from the secretary and tech advisor; no model call.
 
 Gaps observed (based on code)
 - Memory continuity depends on provided chatId.
@@ -33,7 +33,7 @@ Gaps observed (based on code)
 
 Suggested validations (when runtime available)
 - Run the scenarios with fixed chatId; verify returned answers reference prior turn and stay concise.
-- Repeat with empty chatId; confirm cross-talk; enforce rejection or auto-generate session ids.
+- Repeat with empty chatId; confirm that the request is rejected with 400.
 - Check response length and tone; add post-processing or prompt tweaks if verbose.
 - Verify Pinecone retrieval after simulated restart (cache cold) once reload path is fixed.
 

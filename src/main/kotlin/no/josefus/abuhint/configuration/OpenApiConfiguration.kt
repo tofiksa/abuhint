@@ -37,12 +37,12 @@ class OpenApiConfiguration {
                     REST API for Abuhint – en AI-drevet chatbot-tjeneste med støtte for flere personas og verktøy.
 
                     ## Personas
-                    - **Abu-hint** (`/api/coach`) – teamleder-coach drevet av OpenAI (modell konfigurert i application.yml). Har tilgang til e-post, PowerPoint, nettsøk og GitHub-verktøy.
+                    - **Sekretæren** (`/api/secretary`) – planlegger oppgaver og delegerer dem til agenter, blant annet teamleder-coachen Abu-hint. Drevet av OpenAI (modell konfigurert i application.yml).
                     - **Abdikverrulant** (`/api/tech-advisor`) – teknisk rådgiver drevet av Google Gemini 2.5 Flash. Har tilgang til nettsøk.
                     - **Familieplanleggern** (`/api/familie`, `/api/google/oauth/*`) – husholdnings-coach drevet av OpenAI. Kobler mot brukerens Google Calendar (OAuth2) for å lese/opprette hendelser og lage kategori-kalendere. Kall `POST /api/google/oauth/start` for å starte OAuth-flyten og `GET /api/google/oauth/status` for å sjekke tilkoblingsstatus. Alle mutasjoner bruker propose → confirm-tokens for å unngå utilsiktede endringer.
 
                     ## Samtaleminne
-                    Send med `chatId` (UUID) for å opprettholde kontekst på tvers av forespørsler. Utelates `chatId` startes en ny økt automatisk.
+                    Klienten lager en `chatId` (UUID) per samtale og sender den med i hver forespørsel. Sekretæren og teknisk rådgiver svarer 400 når `chatId` mangler eller er tom.
                     """.trimIndent()
                 )
                 .contact(
@@ -63,8 +63,8 @@ class OpenApiConfiguration {
         )
         .addTagsItem(
             Tag()
-                .name("Coach")
-                .description("Chat med teamleder-coachen Abu-hint (OpenAI, modell konfigurert i application.yml). Støtter e-post, PowerPoint, nettsøk og GitHub-verktøy.")
+                .name("Secretary")
+                .description("Chat med sekretæren (OpenAI, modell konfigurert i application.yml) og oppgavene den delegerer til agenter.")
         )
         .addTagsItem(
             Tag()
