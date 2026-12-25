@@ -13,7 +13,6 @@ import no.josefus.abuhint.secretary.SecretaryTaskSnapshot
 import no.josefus.abuhint.secretary.SecretaryTaskView
 import no.josefus.abuhint.secretary.toView
 import org.springframework.http.MediaType
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -78,10 +77,6 @@ class SecretaryTaskController(
             SecretaryTaskSnapshot(tasks = taskService.listTasks(chatId, userId).map { it.toView() })
         }
     }
-
-    private fun authenticatedUserId(): String =
-        SecurityContextHolder.getContext().authentication?.name
-            ?: throw IllegalStateException("No authenticated user in SecurityContext")
 
     private companion object {
         const val TASK_EVENT_TIMEOUT_MS = 30 * 60 * 1000L

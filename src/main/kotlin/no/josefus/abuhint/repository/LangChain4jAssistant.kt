@@ -8,7 +8,6 @@ import dev.langchain4j.service.spring.AiServiceWiringMode
 @AiService(
     wiringMode = AiServiceWiringMode.EXPLICIT,
     chatModel = "openAiChatModel",
-    streamingChatModel = "openAiStreamingChatModel",
     chatMemoryProvider = "chatMemoryProvider",
     tools = ["emailService", "powerPointTool", "powerPointEmailTool", "webSearchTool"]
 )
@@ -41,7 +40,4 @@ interface LangChain4jAssistant {
         """)
 
     fun chat(@MemoryId chatId: String, @UserMessage("hei jeg heter {{chatId}}!") userMessage: String, @V("uuid") uuid: String, @V("dateTime") dateTime: String): String
-    fun chatStream(@MemoryId chatId: String, @UserMessage userMessage: String, @V("uuid") uuid: String): TokenStream
-
-
 }

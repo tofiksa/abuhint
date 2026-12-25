@@ -8,10 +8,9 @@ import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.store.embedding.EmbeddingMatch
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import org.springframework.stereotype.Service
-import java.util.UUID
 
 data class MemoryContextResult(
-    /** Chat/memory id brukt for lagring og retrieval (kan være generert). */
+    /** Chat/memory id brukt for lagring og retrieval. */
     val effectiveChatId: String,
     /** Ferdig UserMessage-innhold sendt til LLM (inkl. kontekstprep). */
     val finalUserMessage: String,
@@ -24,11 +23,6 @@ class MemoryContextService(
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(MemoryContextService::class.java)
-
-    fun resolveChatId(chatId: String): String =
-        chatId.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString().also {
-            log.warn("No chatId provided; generated session id $it to isolate conversation.")
-        }
 
     /**
      * Manual Pinecone retrieval + context prep (samme logikk som tidligere ChatService).

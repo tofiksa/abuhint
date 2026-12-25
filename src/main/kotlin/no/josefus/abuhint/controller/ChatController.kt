@@ -7,10 +7,6 @@ import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
-import dev.langchain4j.data.message.AiMessage
-import dev.langchain4j.data.message.SystemMessage
-import dev.langchain4j.data.message.UserMessage
-import no.josefus.abuhint.dto.ChatHistoryMessage
 import no.josefus.abuhint.dto.ChatHistoryResponse
 import no.josefus.abuhint.dto.TokenUsageBreakdownResponse
 import no.josefus.abuhint.dto.TokenUsageSummaryResponse
@@ -20,7 +16,6 @@ import no.josefus.abuhint.service.TokenUsageSummary
 import no.josefus.abuhint.service.TokenUsageStore
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.*
 
 @Tag(name = "Chat")
@@ -44,24 +39,7 @@ class ChatController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        val allMessages = chatService.getChatHistory(currentUserId(), chatId)
-        val paged = allMessages.drop(offset).take(limit)
-        val historyMessages = paged.map { message ->
-            val role = when (message) {
-                is UserMessage -> "USER"
-                is AiMessage -> "AI"
-                is SystemMessage -> "SYSTEM"
-                else -> "UNKNOWN"
-            }
-            ChatHistoryMessage(role = role, content = no.josefus.abuhint.service.ChatMessageUtils.getMessageText(message))
-        }
-        return ResponseEntity.ok(ChatHistoryResponse(
-            chatId = chatId,
-            messages = historyMessages,
-            total = allMessages.size,
-            offset = offset,
-            limit = limit,
-        ))
+        return chatHistoryResponse(chatId, chatService.getChatHistory(authenticatedUserId(), chatId), limit, offset)
     }
 
     @Operation(
@@ -93,7 +71,7 @@ class ChatController(
     )
     @GetMapping("/usage/{chatId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getTokenUsage(@PathVariable chatId: String): ResponseEntity<TokenUsageSummaryResponse> {
-        val usage = tokenUsageStore.getUsageForUserChat(currentUserId(), chatId)
+        val usage = tokenUsageStore.getUsageForUserChat(authenticatedUserId(), chatId)
         if (usage.breakdown.isEmpty()) {
             return ResponseEntity.notFound().build()
         }
@@ -116,7 +94,7 @@ class ChatController(
     )
     @GetMapping("/usage", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getAllTokenUsage(): ResponseEntity<TokenUsageSummaryResponse> {
-        val usage = tokenUsageStore.getUsageForUser(currentUserId())
+        val usage = tokenUsageStore.getUsageForUser(authenticatedUserId())
         return ResponseEntity.ok(usage.toResponse())
     }
 
@@ -142,8 +120,4 @@ class ChatController(
         requestCount = requestCount,
         updatedAt = updatedAt.toString(),
     )
-
-    private fun currentUserId(): String =
-        SecurityContextHolder.getContext().authentication?.name
-            ?: throw IllegalStateException("No authenticated user in SecurityContext")
 }

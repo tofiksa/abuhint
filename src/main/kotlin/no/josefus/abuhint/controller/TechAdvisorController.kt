@@ -11,13 +11,10 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import no.josefus.abuhint.dto.ChatRequest
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
 import no.josefus.abuhint.service.ChatService
-import no.josefus.abuhint.service.TokenUsageContext
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-import java.util.UUID
 
 @Tag(name = "Tech Advisor")
 @RestController
@@ -40,14 +37,14 @@ class TechAdvisorController(
             - Kodegjennomgang og refaktoreringsforslag
             - Oppdatert informasjon om verktøy og teknologier
 
-            Send med `chatId` for å fortsette en eksisterende samtale.
+            Bruk samme `chatId` for å fortsette en eksisterende samtale.
         """,
         parameters = [
             Parameter(
                 name = "chatId",
-                description = "Valgfri samtale-ID (UUID) for å opprettholde kontekst. Genereres automatisk hvis ikke oppgitt.",
+                description = "Samtale-ID (UUID) som klienten lager og gjenbruker i samtalen.",
                 example = "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-                required = false,
+                required = true,
             ),
         ],
         requestBody = io.swagger.v3.oas.annotations.parameters.RequestBody(
@@ -78,18 +75,16 @@ class TechAdvisorController(
     )
     @PostMapping("/chat", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun chat(
-        @RequestParam(required = false) chatId: String?,
+        @RequestParam chatId: String,
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): ResponseEntity<List<OpenAiCompatibleContentItem>> {
-        val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val reply = chatService.processGeminiChat(
-            sessionId,
+            chatId,
             message.message,
-            usageContext(sessionId, "TECH_ADVISOR", clientPlatform),
+            usageContext(chatId, "TECH_ADVISOR", clientPlatform),
         )
-        val contentItems = listOf(OpenAiCompatibleContentItem(type = "text", text = reply))
-        return ResponseEntity.ok(contentItems)
+        return chatReply(reply)
     }
 
     @Operation(
@@ -98,23 +93,14 @@ class TechAdvisorController(
     )
     @PostMapping("/chat/stream", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun chatStream(
-        @RequestParam(required = false) chatId: String?,
+        @RequestParam chatId: String,
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): SseEmitter {
-        val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         return chatService.processGeminiChatStream(
-            sessionId,
+            chatId,
             message.message,
-            usageContext(sessionId, "TECH_ADVISOR", clientPlatform),
+            usageContext(chatId, "TECH_ADVISOR", clientPlatform),
         )
     }
-
-    private fun usageContext(chatId: String, assistant: String, clientPlatform: String?) = TokenUsageContext(
-        userId = SecurityContextHolder.getContext().authentication?.name
-            ?: throw IllegalStateException("No authenticated user in SecurityContext"),
-        chatId = chatId,
-        assistant = assistant,
-        clientPlatform = clientPlatform?.trim()?.takeIf { it.isNotBlank() } ?: "unknown",
-    )
 }

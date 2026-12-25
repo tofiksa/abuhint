@@ -9,7 +9,8 @@ Welcome to **AbuHint**, a Kotlin-based Spring Boot application that combines the
 ## 🚀 Features
 
 ### 🤖 AI Assistants (personas)
-- **Abu-hint** – teamleder-coach (OpenAI), tools: e-post, PowerPoint, nettsøk, GitHub.
+- **Sekretæren** – planlegger oppgaver og delegerer dem til agenter (OpenAI).
+- **Abu-hint** – teamleder-coach (OpenAI) som nås gjennom sekretæren, tools: e-post, PowerPoint, nettsøk, GitHub.
 - **Abdikverrulant** – techlead-coach (Gemini 2.5 Flash), tools: nettsøk.
 - **Familieplanleggern** – husholdnings-coach (OpenAI) som kobler mot brukerens Google-konto via OAuth2 for å lese/opprette kalenderhendelser og lage kategori-kalendere. Alle endringer går gjennom en propose → confirm-gate slik at brukeren må bekrefte i chat før agenten faktisk skriver til Google.
 

@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.context.WebApplicationContext
+import java.net.URI
 
 @SpringBootTest
 @TestPropertySource(
@@ -32,20 +33,42 @@ import org.springframework.web.context.WebApplicationContext
         "web-search.enabled=false",
     ],
 )
-class AbuhintApplicationTests(@Autowired private val context: WebApplicationContext) {
+class AbuhintApplicationTests(@Autowired context: WebApplicationContext) {
+
+    private val mockMvc = MockMvcBuilders.webAppContextSetup(context)
+        .apply<DefaultMockMvcBuilder>(springSecurity())
+        .build()
 
     @Test
     fun contextLoads() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["/api/chat/send", "/api/chat/stream", "/v1/chat/completions", "/v1/chat/completions/stream"])
+    @ValueSource(strings = ["/api/chat/send", "/api/chat/stream", "/v1/chat/completions", "/v1/chat/completions/stream", "/api/coach/chat", "/api/coach/chat/stream"])
     fun `slettet endepunkt svarer 404 for innlogget bruker`(endepunkt: String) {
-        val mockMvc = MockMvcBuilders.webAppContextSetup(context)
-            .apply<DefaultMockMvcBuilder>(springSecurity())
-            .build()
-
         mockMvc.perform(post(endepunkt).with(user("bruker")).contentType(MediaType.APPLICATION_JSON).content("{}"))
             .andExpect(status().isNotFound)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/secretary/chat", "/api/secretary/chat/stream", "/api/tech-advisor/chat", "/api/tech-advisor/chat/stream"])
+    fun `chat svarer 400 når chatId mangler eller er tom`(endepunkt: String) {
+        for (adresse in listOf(endepunkt, "$endepunkt?chatId=", "$endepunkt?chatId=%20")) {
+            mockMvc.perform(
+                post(URI(adresse)).with(user("bruker")).contentType(MediaType.APPLICATION_JSON).content("""{"message":"Hei"}"""),
+            ).andExpect(status().isBadRequest)
+        }
+    }
+
+    // Strømmeklienter godtar bare text/event-stream, men skal få samme feil.
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/secretary/chat/stream", "/api/tech-advisor/chat/stream"])
+    fun `strømming svarer 400 også når klienten bare godtar hendelser`(endepunkt: String) {
+        for (adresse in listOf(endepunkt, "$endepunkt?chatId=", "$endepunkt?chatId=%20")) {
+            mockMvc.perform(
+                post(URI(adresse)).with(user("bruker")).accept(MediaType.TEXT_EVENT_STREAM)
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"message":"Hei"}"""),
+            ).andExpect(status().isBadRequest)
+        }
     }
 }
