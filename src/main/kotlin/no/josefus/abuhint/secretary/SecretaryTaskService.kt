@@ -85,7 +85,6 @@ class SecretaryTaskService(
             acceptanceCriteria = acceptanceCriteria?.trim(),
             sortOrder = nextOrder,
             listVersion = 0,
-            artifactsJson = null,
         )
         if (assignedAgentId != null) {
             agentRegistry.require(assignedAgentId)

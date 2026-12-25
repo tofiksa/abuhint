@@ -33,7 +33,6 @@ Welcome to **AbuHint**, a Kotlin-based Spring Boot application that combines the
 - **Email Service**: Resend API 4.4.0
 - **Database**: H2 (in-memory)
 - **Document Processing**: Apache POI 5.5.1
-- **Reactive**: Reactor Core 3.7.4 (Spring Boot managed)
 
 ---
 

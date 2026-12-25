@@ -26,7 +26,7 @@ Scenarios
    - Expected: Isolation per session; actual: shared `startup` namespace may leak context between users.
 
 Gaps observed (based on code)
-- Memory continuity depends on provided chatId; OpenAI-compatible endpoint always randomizes chatId, so no context across calls.
+- Memory continuity depends on provided chatId.
 - Reload path can fail (legacy reflective search), so after restart memory cache may start empty.
 - No recency ordering/metadata; context injection is score-only; risk of older but semantically similar turns overshadowing the latest.
 - No post-processing for brevity; persona prompts lack concise style cues; risk of long, formal responses.

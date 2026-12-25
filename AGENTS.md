@@ -67,14 +67,12 @@ These are inferred from the codebase; keep changes consistent.
 - Use `org.slf4j.LoggerFactory.getLogger(Class::class.java)` for logging.
 - Log warnings/errors for unexpected conditions; avoid `println`.
 - For user-facing responses, return a safe fallback message on errors.
-- For reactive flows, prefer `Mono.error(...)` over throwing.
 - Avoid swallowing exceptions; wrap only when needed and log the error.
 
 ### API and DTOs
 - Controllers should return `ResponseEntity` and accept DTOs with `@RequestBody`.
 - Keep DTOs in `dto/` and ensure JSON annotations are explicit when needed.
 - Prefer explicit `@JsonProperty` for non-standard JSON names.
-- For OpenAI-compatible models, keep default values in DTOs consistent with current defaults.
 
 ### Tests
 - Use JUnit 5 (`@Test`) and Mockito (`@ExtendWith(MockitoExtension::class)`).

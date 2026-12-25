@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClientException
+import org.springframework.web.servlet.resource.NoResourceFoundException
 import java.util.concurrent.TimeoutException
 
 @ControllerAdvice
@@ -25,6 +26,14 @@ class GlobalExceptionHandler {
         log.warn("Bad request: {}", ex.message)
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .body(ErrorResponse(error = ex.message ?: "Invalid request", code = "BAD_REQUEST"))
+    }
+
+    // Uten denne fanger handleGeneric ukjente adresser og svarer 500.
+    @ExceptionHandler(NoResourceFoundException::class)
+    fun handleNotFound(ex: NoResourceFoundException): ResponseEntity<ErrorResponse> {
+        log.warn("Not found: {}", ex.message)
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(ErrorResponse(error = "Fant ikke ressursen.", code = "NOT_FOUND"))
     }
 
     @ExceptionHandler(SignatureException::class)

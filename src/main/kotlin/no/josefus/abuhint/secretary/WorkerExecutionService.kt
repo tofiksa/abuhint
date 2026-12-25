@@ -10,7 +10,6 @@ import no.josefus.abuhint.repository.TechAdvisorAssistant
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
-import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import java.time.LocalDateTime
 import java.util.UUID
@@ -23,13 +22,9 @@ class WorkerExecutionService(
     private val coachWorker: LangChain4jAssistant,
     private val techWorker: TechAdvisorAssistant,
     private val familieChatService: FamilieChatService,
-    @Autowired(required = false) private val delegatedAgentRunners: List<DelegatedAgentRunner>?,
 ) {
     /** Kjører briefen hos riktig worker. [context] er allerede merket med oppgave og worker. */
     fun run(agentId: String, taskId: UUID, brief: String, userId: String, context: TokenUsageContext): String {
-        for (runner in delegatedAgentRunners.orEmpty()) {
-            runner.tryRun(agentId, taskId.toString(), brief, context)?.let { return it }
-        }
         if (agentId == AgentRegistry.IDs.CALENDAR) {
             return runCalendarWorker(SecretaryChatIds.familieWorkerMemoryId(taskId.toString()), brief, userId, context)
         }

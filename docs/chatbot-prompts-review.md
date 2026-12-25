@@ -14,7 +14,6 @@ Findings
 - Tooling instructions: Mention email/PowerPoint tools, but no guardrails on when to avoid tools; no instructions to surface inability to act.
 - Context header: Injected context is labeled “Previous relevant conversation context” but not framed with turn/recency cues; no instruction to keep summaries brief or to cite/acknowledge remembered details naturally.
 - Post-processing: None. Responses are returned raw from the model; no length control, no polite closing/turn-taking hints.
-- Endpoint gaps: `OpenAiCompatibleServiceImpl` uses random chatId per request; loses persona continuity and any system-level tone consistency.
 
 Recommendations
 1) Slim persona prompts: Keep core role + concise style cues (friendly, concise, acknowledges, asks one clarifying question when uncertain, avoids fabrications, keeps anecdotes minimal).
@@ -23,5 +22,4 @@ Recommendations
 4) Style/tone guardrails: Ask for missing context before answering; prefer short paragraphs or bullet lists; mirror user brevity; avoid heavy repetition of backstory names.
 5) Context formatting hint: Tell the model that preceding “Previous relevant conversation context” is recap; summarize only what’s relevant; keep it brief.
 6) Light post-processing: Optionally trim trailing long-winded responses or enforce a soft token/length target; ensure leading acknowledgement plus direct answer.
-7) OpenAI-compatible continuity: Accept client `chatId` to retain persona/style across calls, or expose a session id.
 

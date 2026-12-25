@@ -49,6 +49,5 @@ class SecretaryTaskRepositoryTest {
         resultSummary = null,
         errorMessage = null,
         acceptanceCriteria = null,
-        artifactsJson = null,
     )
 }

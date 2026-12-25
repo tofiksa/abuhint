@@ -1,9 +1,8 @@
 # Chatbot Conversation Pipeline (Inventory)
 
 - **Endpoints**
-  - `/api/chat/send` and `/api/coach/chat` → `ChatService.processChat` (OpenAI model via `LangChain4jAssistant`).
+  - `/api/coach/chat` → `ChatService.processChat` (OpenAI model via `LangChain4jAssistant`).
   - `/api/tech-advisor/chat` → `ChatService.processGeminiChat` (Gemini model via `TechAdvisorAssistant`).
-  - `/v1/chat/completions` → `OpenAiCompatibleServiceImpl` → `ChatService.processChat` (uses random chatId per request).
 
 - **Personas & Tools**
   - `LangChain4jAssistant`: Norwegian coach persona with backstory; tools `emailService` and `powerPointTool`; chat memory provider enabled.
@@ -20,6 +19,5 @@
   - Empty `chatId` falls back to shared namespace `startup` (risk of cross-talk).
 
 - **Other notes**
-  - ScoreService call in `ChatController` fetches a game ID but its result is unused.
   - No summarization or distillation of long histories beyond window/token trimming.
 

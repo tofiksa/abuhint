@@ -2,12 +2,10 @@ package no.josefus.abuhint.controller
 
 import no.josefus.abuhint.service.ChatService
 import no.josefus.abuhint.service.TokenUsageBreakdown
-import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageSummary
 import no.josefus.abuhint.service.TokenUsageStore
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -26,30 +24,6 @@ class ChatControllerUsageContextTest {
     fun auth() {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("user-42", null, emptyList())
-    }
-
-    @Test
-    fun `send passes current user platform and abuhint assistant to chat service`() {
-        whenever(chatService.processChat(any(), any(), any<TokenUsageContext>())).thenReturn("Hei!")
-
-        val response = controller.sendMessage(
-            chatId = "chat-1",
-            credentials = null,
-            clientPlatform = "android",
-            message = ChatController.MessageRequest("hei"),
-        )
-
-        assertEquals(200, response.statusCode.value())
-        verify(chatService).processChat(
-            "chat-1",
-            "hei",
-            TokenUsageContext(
-                userId = "user-42",
-                chatId = "chat-1",
-                assistant = "ABUHINT",
-                clientPlatform = "android",
-            ),
-        )
     }
 
     @Test

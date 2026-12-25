@@ -43,5 +43,5 @@ Oversikt over hvordan sekretæren (`SecretaryAssistant`) og delegering til worke
 - Multi-instans: bytt in-memory hub med Postgres `LISTEN/NOTIFY` eller Redis pub/sub bak samme `@EventListener`.
 
 ### 7. Rike resultater
-- Bruk `TaskArtifactEntity` (finnes, V4-migrasjon) for lenker, filer (PPT via `S3FileLinkService`), kalenderhendelser.
+- Bruk tabellen `task_artifact` (finnes, V4-migrasjon; entiteten må lages) for lenker, filer (PPT via `S3FileLinkService`), kalenderhendelser.
 - Inkluder artefakter i `task.done`-hendelse; klient viser kort.

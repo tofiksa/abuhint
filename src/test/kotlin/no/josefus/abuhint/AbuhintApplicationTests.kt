@@ -1,8 +1,19 @@
 package no.josefus.abuhint
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.http.MediaType
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.web.context.WebApplicationContext
 
 @SpringBootTest
 @TestPropertySource(
@@ -21,9 +32,20 @@ import org.springframework.test.context.TestPropertySource
         "web-search.enabled=false",
     ],
 )
-class AbuhintApplicationTests {
+class AbuhintApplicationTests(@Autowired private val context: WebApplicationContext) {
 
     @Test
     fun contextLoads() {
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/chat/send", "/api/chat/stream", "/v1/chat/completions", "/v1/chat/completions/stream"])
+    fun `slettet endepunkt svarer 404 for innlogget bruker`(endepunkt: String) {
+        val mockMvc = MockMvcBuilders.webAppContextSetup(context)
+            .apply<DefaultMockMvcBuilder>(springSecurity())
+            .build()
+
+        mockMvc.perform(post(endepunkt).with(user("bruker")).contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isNotFound)
     }
 }

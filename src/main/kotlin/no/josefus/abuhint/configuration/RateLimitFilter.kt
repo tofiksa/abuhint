@@ -24,7 +24,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val path = request.requestURI
-        if (!path.startsWith("/api/") && !path.startsWith("/v1/chat/")) {
+        if (!path.startsWith("/api/")) {
             filterChain.doFilter(request, response)
             return
         }
