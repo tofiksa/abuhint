@@ -23,7 +23,7 @@ class SecretaryTaskToolTest {
         // chatId comes from the client, so it alone must never grant access to tasks.
         whenever(taskService.listTasks("chat-a", "user-a")).thenReturn(emptyList())
 
-        SecretaryTaskTool(taskService).listSecretaryTasks("secretary-chat-a", parameters)
+        SecretaryTaskTool(taskService).listSecretaryTasks(parameters)
 
         verify(taskService).listTasks("chat-a", "user-a")
     }
@@ -32,7 +32,7 @@ class SecretaryTaskToolTest {
     fun `summarizeSecretaryTaskList only summarizes the signed-in user's tasks`() {
         whenever(taskService.summarizeList("chat-a", "user-a")).thenReturn("Ingen oppgaver i listen.")
 
-        SecretaryTaskTool(taskService).summarizeSecretaryTaskList("secretary-chat-a", parameters)
+        SecretaryTaskTool(taskService).summarizeSecretaryTaskList(parameters)
 
         verify(taskService).summarizeList("chat-a", "user-a")
     }

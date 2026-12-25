@@ -15,6 +15,7 @@ import no.josefus.abuhint.secretary.SecretaryInvocationContext
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
+import no.josefus.abuhint.service.chatMemoryKey
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.SecurityContextHolder
@@ -75,7 +76,9 @@ class SecretaryController(
         ChatIdContextHolder.set(sessionId)
         TokenUsageContextHolder.set(ctx)
         val reply = try {
-            secretaryAssistant.chat(sessionId, message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx))
+            secretaryAssistant.chat(
+                chatMemoryKey(ctx.userId, sessionId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+            )
         } finally {
             ChatIdContextHolder.clear()
             TokenUsageContextHolder.clear()
@@ -102,7 +105,7 @@ class SecretaryController(
 
         val emitter = SseEmitter(120_000L)
         val tokenStream = secretaryAssistant.chatStream(
-            sessionId, message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+            chatMemoryKey(ctx.userId, sessionId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
         )
 
         tokenStream

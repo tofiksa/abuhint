@@ -4,6 +4,7 @@ import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
+import no.josefus.abuhint.service.chatMemoryKey
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
@@ -69,7 +70,7 @@ class SecretaryFollowUpService(
         TokenUsageContextHolder.set(ctx)
         return try {
             secretaryAssistant.chat(
-                task.chatId,
+                chatMemoryKey(task.userId, task.chatId),
                 resultNote(task),
                 UUID.randomUUID().toString(),
                 LocalDateTime.now().toString(),

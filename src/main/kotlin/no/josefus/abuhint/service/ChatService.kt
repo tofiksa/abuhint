@@ -45,38 +45,38 @@ class ChatService(
         throw lastException!!
     }
 
-    fun processChat(chatId: String, userMessage: String, usageContext: TokenUsageContext? = null): String {
+    fun processChat(chatId: String, userMessage: String, usageContext: TokenUsageContext): String {
         val dateTime = java.time.LocalDateTime.now().toString()
         val effectiveChatId = memoryContextService.resolveChatId(chatId)
+        val memoryKey = chatMemoryKey(usageContext.userId, effectiveChatId)
         val uuid = UUID.randomUUID().toString()
-        val ctx = memoryContextService.buildFinalUserMessage(effectiveChatId, userMessage, openAiTokenizer)
+        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, openAiTokenizer)
 
         return invokeModel(effectiveChatId, usageContext) {
-            retryLlmCall { assistant.chat(effectiveChatId, ctx.finalUserMessage, uuid, dateTime) }
+            retryLlmCall { assistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime) }
         }
     }
 
-    fun processGeminiChat(chatId: String, userMessage: String, usageContext: TokenUsageContext? = null): String {
+    fun processGeminiChat(chatId: String, userMessage: String, usageContext: TokenUsageContext): String {
         val dateTime = java.time.LocalDateTime.now().toString()
         val effectiveChatId = memoryContextService.resolveChatId(chatId)
+        val memoryKey = chatMemoryKey(usageContext.userId, effectiveChatId)
         val uuid = UUID.randomUUID().toString()
-        val ctx = memoryContextService.buildFinalUserMessage(effectiveChatId, userMessage, geminiTokenizer)
+        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
 
         return invokeModel(effectiveChatId, usageContext) {
-            retryLlmCall { geminiAssistant.chat(effectiveChatId, ctx.finalUserMessage, uuid, dateTime) }
+            retryLlmCall { geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime) }
         }
     }
 
     private fun invokeModel(
         effectiveChatId: String,
-        usageContext: TokenUsageContext?,
+        usageContext: TokenUsageContext,
         block: () -> String,
     ): String {
-        val effectiveUsageContext = usageContext?.copy(chatId = effectiveChatId)
+        val effectiveUsageContext = usageContext.copy(chatId = effectiveChatId)
         ChatIdContextHolder.set(effectiveChatId)
-        if (effectiveUsageContext != null) {
-            TokenUsageContextHolder.set(effectiveUsageContext)
-        }
+        TokenUsageContextHolder.set(effectiveUsageContext)
         val response = try {
             block()
         } finally {
@@ -86,37 +86,39 @@ class ChatService(
         return postProcessReply(response)
     }
 
-    fun getChatHistory(chatId: String) =
-        memoryContextService.getChatHistory(chatId)
+    fun getChatHistory(userId: String, chatId: String) =
+        memoryContextService.getChatHistory(chatMemoryKey(userId, chatId))
 
-    fun processChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext? = null): SseEmitter {
+    fun processChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext): SseEmitter {
         val effectiveChatId = memoryContextService.resolveChatId(chatId)
-        val ctx = memoryContextService.buildFinalUserMessage(effectiveChatId, userMessage, openAiTokenizer)
+        val memoryKey = chatMemoryKey(usageContext.userId, effectiveChatId)
+        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, openAiTokenizer)
         val uuid = UUID.randomUUID().toString()
         return streamFromAssistant(effectiveChatId, ctx.finalUserMessage, usageContext) {
             val dateTime = java.time.LocalDateTime.now().toString()
-            assistant.chatStream(effectiveChatId, it, uuid)
+            assistant.chatStream(memoryKey, it, uuid)
         }
     }
 
-    fun processGeminiChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext? = null): SseEmitter {
+    fun processGeminiChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext): SseEmitter {
         val effectiveChatId = memoryContextService.resolveChatId(chatId)
-        val ctx = memoryContextService.buildFinalUserMessage(effectiveChatId, userMessage, geminiTokenizer)
+        val memoryKey = chatMemoryKey(usageContext.userId, effectiveChatId)
+        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
         val uuid = UUID.randomUUID().toString()
         return streamFromAssistant(effectiveChatId, ctx.finalUserMessage, usageContext) {
             val dateTime = java.time.LocalDateTime.now().toString()
-            geminiAssistant.chatStream(effectiveChatId, it, uuid, dateTime)
+            geminiAssistant.chatStream(memoryKey, it, uuid, dateTime)
         }
     }
 
     private fun streamFromAssistant(
         effectiveChatId: String,
         finalMessage: String,
-        usageContext: TokenUsageContext?,
+        usageContext: TokenUsageContext,
         streamFactory: (String) -> TokenStream,
     ): SseEmitter {
         val emitter = SseEmitter(120_000L)
-        val effectiveUsageContext = usageContext?.copy(chatId = effectiveChatId)
+        val effectiveUsageContext = usageContext.copy(chatId = effectiveChatId)
         val cleanedUp = AtomicBoolean(false)
 
         fun cleanup() {
@@ -126,9 +128,7 @@ class ChatService(
         }
 
         ChatIdContextHolder.set(effectiveChatId)
-        if (effectiveUsageContext != null) {
-            TokenUsageContextHolder.set(effectiveUsageContext)
-        }
+        TokenUsageContextHolder.set(effectiveUsageContext)
         val tokenStream = try {
             streamFactory(finalMessage)
         } catch (e: Exception) {

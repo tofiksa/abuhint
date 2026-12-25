@@ -5,6 +5,7 @@ import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
+import no.josefus.abuhint.service.chatMemoryKey
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
@@ -36,16 +37,17 @@ class FamilieChatService(
         usageContext: TokenUsageContext,
     ): String {
         val dateTime = buildDateTimeContext(metadata)
-        FamilieUserChatRegistry.bind(chatId, userId)
+        val memoryKey = chatMemoryKey(userId, chatId)
+        FamilieUserChatRegistry.bind(memoryKey, userId)
         ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(usageContext.copy(chatId = chatId, userId = userId))
         return try {
-            assistant.chat(chatId, userMessage, dateTime)
+            assistant.chat(memoryKey, userMessage, dateTime)
         } catch (e: Exception) {
             log.error("Familieplanleggern chat failed for chatId={}: {}", chatId, e.message, e)
             "Beklager, teknisk feil mot Familieplanleggern. Prøv igjen om litt."
         } finally {
-            FamilieUserChatRegistry.unbind(chatId)
+            FamilieUserChatRegistry.unbind(memoryKey)
             ChatIdContextHolder.clear()
             TokenUsageContextHolder.clear()
         }
@@ -61,20 +63,21 @@ class FamilieChatService(
         val emitter = SseEmitter(120_000L)
         val dateTime = buildDateTimeContext(metadata)
 
-        FamilieUserChatRegistry.bind(chatId, userId)
+        val memoryKey = chatMemoryKey(userId, chatId)
+        FamilieUserChatRegistry.bind(memoryKey, userId)
         ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(usageContext.copy(chatId = chatId, userId = userId))
         val cleanedUp = AtomicBoolean(false)
 
         fun cleanup() {
             if (!cleanedUp.compareAndSet(false, true)) return
-            FamilieUserChatRegistry.unbind(chatId)
+            FamilieUserChatRegistry.unbind(memoryKey)
             ChatIdContextHolder.clear()
             TokenUsageContextHolder.clear()
         }
 
         val tokenStream = try {
-            assistant.chatStream(chatId, userMessage, dateTime)
+            assistant.chatStream(memoryKey, userMessage, dateTime)
         } catch (e: Exception) {
             cleanup()
             log.error("Familieplanleggern stream setup failed for chatId={}: {}", chatId, e.message, e)
@@ -126,7 +129,8 @@ class FamilieChatService(
         return emitter
     }
 
-    fun getChatHistory(chatId: String): List<ChatMessage> = chatMemoryStore.getMessages(chatId)
+    fun getChatHistory(userId: String, chatId: String): List<ChatMessage> =
+        chatMemoryStore.getMessages(chatMemoryKey(userId, chatId))
 
     /**
      * Richer than raw server local time: uses optional [metadata] from the client so the model
