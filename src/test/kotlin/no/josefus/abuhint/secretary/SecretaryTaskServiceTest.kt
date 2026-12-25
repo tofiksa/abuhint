@@ -15,6 +15,7 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
@@ -411,6 +412,33 @@ class SecretaryTaskServiceTest {
         assertEquals(TaskExecutionStatus.failed, recoveredExecution.status)
         assertEquals(SecretaryTaskService.RECOVERY_ERROR_MESSAGE, recoveredExecution.errorMessage)
         assertTrue(checkNotNull(recoveredExecution.durationMs) >= 0)
+    }
+
+    @Test
+    fun `oppgaver avbrutt av omstart får beskjed i øyeblikksbildet`() {
+        saveTask(status = SecretaryTaskStatus.running)
+        saveTask(status = SecretaryTaskStatus.delegated)
+
+        service().recoverInterruptedWork()
+
+        val tasks = service().snapshot("c1", "u1").tasks
+        assertEquals(2, tasks.size)
+        tasks.forEach { task ->
+            assertEquals("Avbrutt pga. omstart av tjenesten", task.followUpText)
+            val at = checkNotNull(task.followUpAt)
+            assertEquals(at.truncatedTo(ChronoUnit.MILLIS), at)
+        }
+        verifyNoInteractions(assistant)
+    }
+
+    @Test
+    fun `oppgaver som ikke var i gang, er uendret etter omstart`() {
+        saveTask(status = SecretaryTaskStatus.ready)
+        val before = snapshotTask()
+
+        service().recoverInterruptedWork()
+
+        assertEquals(before, snapshotTask())
     }
 
     /** Holder workeren igjen til delegeringen har gått i bakgrunnen, og venter på oppfølgingssvaret. */

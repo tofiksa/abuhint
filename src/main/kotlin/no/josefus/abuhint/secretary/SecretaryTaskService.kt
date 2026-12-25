@@ -12,6 +12,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
@@ -195,17 +196,23 @@ class SecretaryTaskService(
         }
     }
 
-    /** Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger. */
+    /**
+     * Markerer arbeid som var i gang da tjenesten stoppet som feilet, siden workeren ikke lever lenger.
+     * Brukeren får en fast tekst som oppfølgingssvar, så oppstarten ikke venter på språkmodellen.
+     */
     @EventListener(ApplicationReadyEvent::class)
     @Transactional
     fun recoverInterruptedWork() {
-        val now = Instant.now()
+        // Millisekunder, som for andre oppfølgingssvar.
+        val now = Instant.now().truncatedTo(ChronoUnit.MILLIS)
 
         val staleTasks = taskRepository.findAllByStatusIn(STALE_TASK_STATUSES)
         staleTasks.forEach { task ->
             task.status = SecretaryTaskStatus.failed
             task.errorMessage = RECOVERY_ERROR_MESSAGE
             task.updatedAt = now
+            task.followUpText = RECOVERY_ERROR_MESSAGE
+            task.followUpAt = now
         }
         taskRepository.saveAll(staleTasks)
 
