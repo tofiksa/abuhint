@@ -108,7 +108,7 @@ class DeviceCalendarChatService(
         userId: String,
         chatId: String,
         request: DeviceTurnRequest,
-        clientPlatform: String? = null,
+        clientPlatform: String,
     ): DeviceTurnResponse {
         require(chatId.length in 1..100 && request.requestId.length in 1..100)
         require((request.message != null) xor (request.result != null))
@@ -142,8 +142,7 @@ class DeviceCalendarChatService(
                     userId = userId,
                     chatId = chatId,
                     assistant = "FAMILIE",
-                    // Android-appen sender ikke headeren på kalenderkallene.
-                    clientPlatform = clientPlatformOrDefault(clientPlatform, default = "android"),
+                    clientPlatform = clientPlatform,
                 ),
             )
             val decision = try {
@@ -218,7 +217,11 @@ class DeviceCalendarChatController(private val service: DeviceCalendarChatServic
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String?,
         @RequestBody request: DeviceTurnRequest,
         principal: Principal,
-    ) = ResponseEntity.ok(service.turn(principal.name, chatId, request, clientPlatform))
+    ): ResponseEntity<DeviceTurnResponse> {
+        // Android-appen sender ikke headeren på kalenderkallene.
+        val platform = clientPlatformOrDefault(clientPlatform, default = "android")
+        return ResponseEntity.ok(service.turn(principal.name, chatId, request, platform))
+    }
 
     @GetMapping("/{chatId}")
     fun state(@PathVariable chatId: String, principal: Principal) =

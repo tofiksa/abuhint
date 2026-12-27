@@ -24,12 +24,12 @@ class DeviceCalendarPersistenceTest {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Forslag",
             DeviceCalendarAction("create_event", "2026-09-24T16:00:00Z", "2026-09-24T17:00:00Z", "Europe/Oslo", "Tannlege")))
         val request = DeviceTurnRequest("req-1", "Lag en avtale")
-        val first = DeviceCalendarChatService(assistant, repository).turn("alice", "chat", request)
+        val first = DeviceCalendarChatService(assistant, repository).turn("alice", "chat", request, "android")
         entityManager.flush()
         entityManager.clear()
         val restarted = DeviceCalendarChatService(assistant, repository)
         assertEquals(first, restarted.state("alice", "chat"))
-        assertEquals(first, restarted.turn("alice", "chat", request))
+        assertEquals(first, restarted.turn("alice", "chat", request, "android"))
         assertTrue(restarted.state("bob", "chat").messages.isEmpty())
         verify(assistant, times(1)).respond(any(), any())
     }

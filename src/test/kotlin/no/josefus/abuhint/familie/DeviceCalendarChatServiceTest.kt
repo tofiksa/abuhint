@@ -23,7 +23,7 @@ class DeviceCalendarChatServiceTest {
             assertEquals("FAMILIE", usage?.assistant)
             DeviceAgentDecision("Hei!")
         }
-        service.turn("user", "chat", DeviceTurnRequest("one", "Hei"))
+        service.turn("user", "chat", DeviceTurnRequest("one", "Hei"), "android")
         assertNull(no.josefus.abuhint.service.TokenUsageContextHolder.get())
     }
 
@@ -31,17 +31,17 @@ class DeviceCalendarChatServiceTest {
     fun `pending operation and request replay survive service restart`() {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Sjekker.", read()))
         val request = DeviceTurnRequest("one", "I morgen?")
-        val first = service.turn("user", "chat", request)
+        val first = service.turn("user", "chat", request, "android")
         val restarted = DeviceCalendarChatService(assistant, sessions)
         assertEquals(first, restarted.state("user", "chat"))
-        assertEquals(first, restarted.turn("user", "chat", request))
+        assertEquals(first, restarted.turn("user", "chat", request, "android"))
         verify(assistant, times(1)).respond(any(), any())
     }
 
     @Test
     fun `read request is returned as a pending operation without Google credentials`() {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Jeg sjekker torsdag.", read()))
-        val reply = service.turn("user", "chat", DeviceTurnRequest("request-1", "Hva skjer torsdag?"))
+        val reply = service.turn("user", "chat", DeviceTurnRequest("request-1", "Hva skjer torsdag?"), "android")
         assertEquals("read_events", reply.pendingOperation?.action?.type)
         assertFalse(reply.pendingOperation!!.id.isBlank())
         assertEquals(2, reply.messages.size)
@@ -52,18 +52,18 @@ class DeviceCalendarChatServiceTest {
         whenever(assistant.respond(any(), any())).thenReturn(
             DeviceAgentDecision("Sjekker.", read()), DeviceAgentDecision("Du har ingen avtaler.")
         )
-        val first = service.turn("user", "chat", DeviceTurnRequest("one", "I morgen?"))
+        val first = service.turn("user", "chat", DeviceTurnRequest("one", "I morgen?"), "android")
         val request = DeviceTurnRequest("two", result = DeviceOperationResult(first.pendingOperation!!.id, "success"))
-        val completed = service.turn("user", "chat", request)
+        val completed = service.turn("user", "chat", request, "android")
         assertNull(completed.pendingOperation)
-        assertEquals(completed, service.turn("user", "chat", request))
+        assertEquals(completed, service.turn("user", "chat", request, "android"))
         verify(assistant, times(2)).respond(any(), any())
     }
 
     @Test
     fun `foreign operation results are rejected`() {
         assertThrows(IllegalArgumentException::class.java) {
-            service.turn("user", "chat", DeviceTurnRequest("one", result = DeviceOperationResult("unknown", "success")))
+            service.turn("user", "chat", DeviceTurnRequest("one", result = DeviceOperationResult("unknown", "success")), "android")
         }
         verifyNoInteractions(assistant)
     }
@@ -71,7 +71,7 @@ class DeviceCalendarChatServiceTest {
     @Test
     fun `same chat id is isolated by authenticated user`() {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Sjekker.", read()))
-        service.turn("alice", "chat", DeviceTurnRequest("one", "Mine avtaler"))
+        service.turn("alice", "chat", DeviceTurnRequest("one", "Mine avtaler"), "android")
         assertTrue(service.state("bob", "chat").messages.isEmpty())
     }
 
@@ -79,7 +79,7 @@ class DeviceCalendarChatServiceTest {
     fun `invalid model date range cannot become a device operation`() {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Sjekker.", read().copy(end = "2026-01-01T00:00:00Z")))
         assertThrows(IllegalArgumentException::class.java) {
-            service.turn("user", "chat", DeviceTurnRequest("one", "Avtaler?"))
+            service.turn("user", "chat", DeviceTurnRequest("one", "Avtaler?"), "android")
         }
         assertTrue(service.state("user", "chat").messages.isEmpty())
     }
@@ -97,7 +97,7 @@ class DeviceCalendarChatServiceTest {
                 ),
             ),
         )
-        val reply = service.turn("user", "chat", DeviceTurnRequest("one", "Torsdag?"))
+        val reply = service.turn("user", "chat", DeviceTurnRequest("one", "Torsdag?"), "android")
         assertEquals("read_events", reply.pendingOperation?.action?.type)
         assertEquals("2026-09-24T00:00:00+02:00", reply.pendingOperation?.action?.start)
         assertEquals("2026-09-25T00:00:00", reply.pendingOperation?.action?.end)
@@ -109,7 +109,7 @@ class DeviceCalendarChatServiceTest {
             DeviceAgentDecision("Sjekker.", read().copy(start = "torsdag", end = "fredag")),
         )
         assertThrows(IllegalArgumentException::class.java) {
-            service.turn("user", "chat", DeviceTurnRequest("one", "Avtaler?"))
+            service.turn("user", "chat", DeviceTurnRequest("one", "Avtaler?"), "android")
         }
         assertTrue(service.state("user", "chat").messages.isEmpty())
     }
