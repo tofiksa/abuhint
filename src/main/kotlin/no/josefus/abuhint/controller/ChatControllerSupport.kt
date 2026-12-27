@@ -23,9 +23,12 @@ fun usageContext(chatId: String, assistant: String, clientPlatform: String?): To
         userId = authenticatedUserId(),
         chatId = chatId,
         assistant = assistant,
-        clientPlatform = clientPlatform?.trim()?.takeIf { it.isNotBlank() } ?: "unknown",
+        clientPlatform = clientPlatformOrDefault(clientPlatform, default = "unknown"),
     )
 }
+
+fun clientPlatformOrDefault(clientPlatform: String?, default: String): String =
+    clientPlatform?.trim()?.takeIf { it.isNotBlank() } ?: default
 
 fun chatReply(text: String): ResponseEntity<List<OpenAiCompatibleContentItem>> =
     ResponseEntity.ok(listOf(OpenAiCompatibleContentItem(type = "text", text = text)))

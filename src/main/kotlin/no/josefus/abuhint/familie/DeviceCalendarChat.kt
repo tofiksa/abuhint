@@ -9,6 +9,8 @@ import dev.langchain4j.service.spring.AiService
 import dev.langchain4j.service.spring.AiServiceWiringMode
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Service
+import no.josefus.abuhint.controller.ChatController
+import no.josefus.abuhint.controller.clientPlatformOrDefault
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
 import org.springframework.web.bind.annotation.*
@@ -102,7 +104,12 @@ class DeviceCalendarChatService(
         return json.readValue<Session>(entity.payload).response
     }
 
-    fun turn(userId: String, chatId: String, request: DeviceTurnRequest): DeviceTurnResponse {
+    fun turn(
+        userId: String,
+        chatId: String,
+        request: DeviceTurnRequest,
+        clientPlatform: String,
+    ): DeviceTurnResponse {
         require(chatId.length in 1..100 && request.requestId.length in 1..100)
         require((request.message != null) xor (request.result != null))
         val zone = ZoneId.of(request.timezone)
@@ -130,7 +137,14 @@ class DeviceCalendarChatService(
                 require(result.status != "success" || pending.action.type != "create_event" || !result.eventId.isNullOrBlank())
                 mapOf("role" to "device", "action" to pending.action, "result" to result)
             }
-            TokenUsageContextHolder.set(TokenUsageContext(userId = userId, chatId = chatId, assistant = "FAMILIE", clientPlatform = "android"))
+            TokenUsageContextHolder.set(
+                TokenUsageContext(
+                    userId = userId,
+                    chatId = chatId,
+                    assistant = "FAMILIE",
+                    clientPlatform = clientPlatform,
+                ),
+            )
             val decision = try {
                 assistant.respond(
                     json.writeValueAsString(session.transcript.takeLast(40) + input),
@@ -198,8 +212,16 @@ class DeviceCalendarChatService(
 @RequestMapping("/api/familie/device")
 class DeviceCalendarChatController(private val service: DeviceCalendarChatService) {
     @PostMapping("/{chatId}/turn")
-    fun turn(@PathVariable chatId: String, @RequestBody request: DeviceTurnRequest, principal: Principal) =
-        ResponseEntity.ok(service.turn(principal.name, chatId, request))
+    fun turn(
+        @PathVariable chatId: String,
+        @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String?,
+        @RequestBody request: DeviceTurnRequest,
+        principal: Principal,
+    ): ResponseEntity<DeviceTurnResponse> {
+        // Android-appen sender ikke headeren på kalenderkallene.
+        val platform = clientPlatformOrDefault(clientPlatform, default = "android")
+        return ResponseEntity.ok(service.turn(principal.name, chatId, request, platform))
+    }
 
     @GetMapping("/{chatId}")
     fun state(@PathVariable chatId: String, principal: Principal) =

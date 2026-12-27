@@ -9,6 +9,8 @@ available for older clients. Deploy this backend before the updated Android app.
 - `GET /api/familie/device/{chatId}` returns `DeviceTurnResponse`.
 - `POST /api/familie/device/{chatId}/turn` accepts `DeviceTurnRequest` with a unique
   `requestId`, IANA `timezone`, and exactly one of `message` or `result`.
+- Turns may send `X-Client-Platform` (iOS sends `ios`) for usage statistics.
+  Without it the turn is registered as `android`, since Android does not send it here.
 - A response contains visible `messages` and at most one `pendingOperation`.
 - Operations: `read_events` or `create_event`, with ISO offset timestamps `start`,
   `end`, `timezone`, `allDay`, and optional `title`/`location`. Creation requires title.
