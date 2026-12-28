@@ -106,7 +106,7 @@ class ChatService(
             .onError { error ->
                 log.error("Streaming error: ${error.message}", error)
                 try {
-                    emitter.send(SseEmitter.event().data("{\"error\": \"${error.message}\"}"))
+                    emitter.send(SseEmitter.event().data(userFacingStreamError(error)))
                     emitter.completeWithError(error)
                 } catch (e: Exception) {
                     log.debug("Error sending error event: ${e.message}")
@@ -132,6 +132,18 @@ class ChatService(
         }
 
         return emitter
+    }
+
+    private fun userFacingStreamError(error: Throwable): String {
+        val msg = error.message.orEmpty()
+        return when {
+            msg.contains("no such tool exists", ignoreCase = true) ||
+                msg.contains("hallucination", ignoreCase = true) ->
+                "Beklager — jeg forsøkte å bruke et verktøy som ikke finnes her. Prøv å sende meldingen på nytt; " +
+                    "for ferske nyheter og resultater bruker jeg nettsøk."
+            else ->
+                "Beklager, noe gikk galt under behandlingen. Prøv igjen om litt."
+        }
     }
 
     private fun postProcessReply(reply: String): String {
