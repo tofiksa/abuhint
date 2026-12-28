@@ -52,26 +52,26 @@ class HallucinatedToolAiServiceConfiguration {
 
         private fun buildWithRecovery(): Any {
             val clazz = delegate.javaClass
-            val aiServiceClass = clazz.getField("aiServiceClass").get(delegate) as Class<*>
+            val aiServiceClass = clazz.fieldValue("aiServiceClass", delegate) as Class<*>
             var builder = AiServices.builder(aiServiceClass)
 
-            clazz.getField("chatModel").get(delegate)?.let { builder = builder.chatModel(it as ChatModel) }
-            clazz.getField("streamingChatModel").get(delegate)?.let { builder = builder.streamingChatModel(it as StreamingChatModel) }
-            clazz.getField("chatMemory").get(delegate)?.let { builder = builder.chatMemory(it as ChatMemory) }
-            clazz.getField("chatMemoryProvider").get(delegate)?.let { builder = builder.chatMemoryProvider(it as ChatMemoryProvider) }
-            clazz.getField("contentRetriever").get(delegate)?.let { builder = builder.contentRetriever(it as ContentRetriever) }
-            clazz.getField("retrievalAugmentor").get(delegate)?.let { builder = builder.retrievalAugmentor(it as RetrievalAugmentor) }
-            clazz.getField("moderationModel").get(delegate)?.let { builder = builder.moderationModel(it as ModerationModel) }
-            clazz.getField("toolProvider").get(delegate)?.let { builder = builder.toolProvider(it as ToolProvider) }
-            clazz.getField("toolExecutionErrorHandler").get(delegate)?.let {
+            clazz.fieldValue("chatModel", delegate)?.let { builder = builder.chatModel(it as ChatModel) }
+            clazz.fieldValue("streamingChatModel", delegate)?.let { builder = builder.streamingChatModel(it as StreamingChatModel) }
+            clazz.fieldValue("chatMemory", delegate)?.let { builder = builder.chatMemory(it as ChatMemory) }
+            clazz.fieldValue("chatMemoryProvider", delegate)?.let { builder = builder.chatMemoryProvider(it as ChatMemoryProvider) }
+            clazz.fieldValue("contentRetriever", delegate)?.let { builder = builder.contentRetriever(it as ContentRetriever) }
+            clazz.fieldValue("retrievalAugmentor", delegate)?.let { builder = builder.retrievalAugmentor(it as RetrievalAugmentor) }
+            clazz.fieldValue("moderationModel", delegate)?.let { builder = builder.moderationModel(it as ModerationModel) }
+            clazz.fieldValue("toolProvider", delegate)?.let { builder = builder.toolProvider(it as ToolProvider) }
+            clazz.fieldValue("toolExecutionErrorHandler", delegate)?.let {
                 builder = builder.toolExecutionErrorHandler(it as ToolExecutionErrorHandler)
             }
-            clazz.getField("toolArgumentsErrorHandler").get(delegate)?.let {
+            clazz.fieldValue("toolArgumentsErrorHandler", delegate)?.let {
                 builder = builder.toolArgumentsErrorHandler(it as ToolArgumentsErrorHandler)
             }
 
             @Suppress("UNCHECKED_CAST")
-            val tools = clazz.getField("tools").get(delegate) as List<Any>?
+            val tools = clazz.fieldValue("tools", delegate) as List<Any>?
             val aopEnhancedTools: Method? = clazz.declaredMethods.firstOrNull { it.name == "aopEnhancedTools" }
             if (aopEnhancedTools != null) {
                 aopEnhancedTools.isAccessible = true
@@ -89,6 +89,12 @@ class HallucinatedToolAiServiceConfiguration {
             return builder
                 .hallucinatedToolNameStrategy(recovery::recover)
                 .build()
+        }
+
+        private fun Class<*>.fieldValue(name: String, target: Any): Any? {
+            val field = getDeclaredField(name)
+            field.isAccessible = true
+            return field.get(target)
         }
     }
 }
