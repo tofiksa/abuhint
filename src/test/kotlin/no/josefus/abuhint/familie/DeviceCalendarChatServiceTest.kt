@@ -104,6 +104,61 @@ class DeviceCalendarChatServiceTest {
     }
 
     @Test
+    fun `retrying completed operation with new request id replays without second model call`() {
+        whenever(assistant.respond(any(), any())).thenReturn(
+            DeviceAgentDecision("Sjekker.", read()), DeviceAgentDecision("Denne uka er luftig."),
+        )
+        val first = service.turn("user", "chat", DeviceTurnRequest("one", "Denne uka?"), "android")
+        val operationId = first.pendingOperation!!.id
+        val result = DeviceTurnRequest(
+            "two",
+            result = DeviceOperationResult(operationId, "success", events = listOf(event())),
+        )
+        val completed = service.turn("user", "chat", result, "android")
+        val replay = service.turn(
+            "user",
+            "chat",
+            DeviceTurnRequest("retry-fetch", result = result.result),
+            "android",
+        )
+        assertEquals(completed, replay)
+        verify(assistant, times(2)).respond(any(), any())
+    }
+
+    @Test
+    fun `duplicate calendar events are normalized before model sees them`() {
+        val event = event()
+        whenever(assistant.respond(any(), any())).thenReturn(
+            DeviceAgentDecision("Sjekker.", read()), DeviceAgentDecision("Én avtale."),
+        )
+        val first = service.turn("user", "chat", DeviceTurnRequest("one", "Avtaler?"), "android")
+        service.turn(
+            "user",
+            "chat",
+            DeviceTurnRequest(
+                "two",
+                result = DeviceOperationResult(
+                    first.pendingOperation!!.id,
+                    "success",
+                    events = listOf(event, event, event),
+                ),
+            ),
+            "android",
+        )
+        val transcript = argumentCaptor<String>()
+        verify(assistant, times(2)).respond(transcript.capture(), any())
+        assertEquals(1, transcript.secondValue.split(event.title).size - 1)
+    }
+
+    @Test
+    fun `appendedMessages lists only new bubbles from the turn`() {
+        whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Hei!"))
+        val reply = service.turn("user", "chat", DeviceTurnRequest("one", "Hei"), "android")
+        assertEquals(reply.messages, reply.appendedMessages)
+        assertEquals(2, reply.appendedMessages.size)
+    }
+
+    @Test
     fun `unparseable model dates become IllegalArgumentException not DateTimeParseException`() {
         whenever(assistant.respond(any(), any())).thenReturn(
             DeviceAgentDecision("Sjekker.", read().copy(start = "torsdag", end = "fredag")),
@@ -115,4 +170,10 @@ class DeviceCalendarChatServiceTest {
     }
 
     private fun read() = DeviceCalendarAction("read_events", "2026-09-24T00:00:00Z", "2026-09-25T00:00:00Z", "Europe/Oslo")
+
+    private fun event() = DeviceCalendarEvent(
+        title = "Trening",
+        start = "2026-09-24T16:00:00Z",
+        end = "2026-09-24T17:00:00Z",
+    )
 }
