@@ -83,6 +83,31 @@ class ChatService(
             throw e
         }
         val fullResponse = StringBuilder()
+        val streamFinished = AtomicBoolean(false)
+
+        fun finishStream(body: () -> Unit) {
+            if (!streamFinished.compareAndSet(false, true)) return
+            try {
+                body()
+            } catch (e: Exception) {
+                log.debug("Error finishing SSE stream for chatId=$chatId: ${e.message}")
+            } finally {
+                cleanup()
+            }
+        }
+
+        fun runSyncFallback(): String {
+            ChatIdContextHolder.set(chatId)
+            TokenUsageContextHolder.set(usageContext)
+            return try {
+                retryLlmCall {
+                    geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime)
+                }
+            } finally {
+                ChatIdContextHolder.clear()
+                TokenUsageContextHolder.clear()
+            }
+        }
 
         tokenStream
             .onPartialResponse { token ->
@@ -94,24 +119,33 @@ class ChatService(
                 }
             }
             .onCompleteResponse { _ ->
-                try {
+                finishStream {
                     emitter.send(SseEmitter.event().data("[DONE]"))
                     emitter.complete()
-                } catch (e: Exception) {
-                    log.debug("Error completing SSE stream: ${e.message}")
-                } finally {
-                    cleanup()
                 }
             }
             .onError { error ->
-                log.error("Streaming error: ${error.message}", error)
-                try {
-                    emitter.send(SseEmitter.event().data(userFacingStreamError(error)))
-                    emitter.completeWithError(error)
-                } catch (e: Exception) {
-                    log.debug("Error sending error event: ${e.message}")
-                } finally {
-                    cleanup()
+                log.error("Streaming error for chatId=$chatId: ${error.javaClass.simpleName}: ${error.message}", error)
+                finishStream {
+                    when {
+                        fullResponse.isNotEmpty() -> {
+                            log.warn("Streaming ended with error after partial output for chatId=$chatId; closing stream")
+                        }
+                        else -> {
+                            try {
+                                val fallback = postProcessReply(runSyncFallback())
+                                emitter.send(SseEmitter.event().data(fallback))
+                            } catch (fallbackError: Exception) {
+                                log.error(
+                                    "Sync fallback failed for chatId=$chatId after stream error: ${fallbackError.message}",
+                                    fallbackError,
+                                )
+                                emitter.send(SseEmitter.event().data(userFacingStreamError(error)))
+                            }
+                        }
+                    }
+                    emitter.send(SseEmitter.event().data("[DONE]"))
+                    emitter.complete()
                 }
             }
         try {
