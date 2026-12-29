@@ -11,7 +11,9 @@ available for older clients. Deploy this backend before the updated Android app.
   `requestId`, IANA `timezone`, and exactly one of `message` or `result`.
 - Turns may send `X-Client-Platform` (iOS sends `ios`) for usage statistics.
   Without it the turn is registered as `android`, since Android does not send it here.
-- A response contains visible `messages` and at most one `pendingOperation`.
+- A response contains visible `messages`, optional `appendedMessages` (this turn only), and at
+  most one `pendingOperation`. Prefer appending `appendedMessages` locally instead of re-adding
+  the full `messages` list to avoid duplicate bubbles when retrying requests.
 - Operations: `read_events` or `create_event`, with ISO offset timestamps `start`,
   `end`, `timezone`, `allDay`, and optional `title`/`location`. Creation requires title.
 - Results reference the server-issued operation ID; statuses are `success`,
@@ -31,7 +33,10 @@ Flyway V5 adds `device_calendar_session`. User ID + chat ID are hashed together 
 the row key. Model context, visible messages and recent idempotent responses survive
 server restarts. Production must use the existing persistent database configuration.
 Striped locks serialize same-session turns within a process; optimistic JPA versions
-reject conflicting updates across replicas. Retry with the same request ID.
+reject conflicting updates across replicas. Retry with the same request ID, or send the same
+device `result` again with a new request ID after a lost HTTP response — the server replays the
+stored answer without calling the model or appending duplicate assistant text. Overlapping events
+from multiple selected calendars are deduplicated server-side before the model sees them.
 
 Retains the latest 100 visible messages, 40 context entries and 20 request hashes +
 responses per session. Shared calendar fields are part of persisted model context;
