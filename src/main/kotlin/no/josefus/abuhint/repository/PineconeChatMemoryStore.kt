@@ -231,7 +231,6 @@ abstract class PineconeChatMemoryStore(
                 val timestamp = System.currentTimeMillis()
                 val messageId = "${memoryId}_msg_${order}_${timestamp}"
                 
-                // Get message text using reflection (same approach as ChatService)
                 val messageText = getMessageText(message).trim()
                 if (messageText.isBlank()) {
                     logger.debug("Skipping empty message for Pinecone storage (namespace: $memoryId)")
