@@ -34,6 +34,9 @@ public class LangChain4jConfiguration {
     @Value("\${langchain4j.open-ai.embedding-model.model-name}")
     lateinit var embeddingModelName: String
 
+    @Value("\${langchain4j.open-ai.chat-model.model-name}")
+    lateinit var openAiChatModelName: String
+
     @Value("\${langchain4j.gemini.model-name}")
     lateinit var geminiModelName: String
 
@@ -114,5 +117,10 @@ public class LangChain4jConfiguration {
     @Bean(name = ["geminiTokenizer"])
     fun geminiTokenizer(): Tokenizer {
         return ModelAwareTokenizer(geminiModelName)
+    }
+
+    @Bean(name = ["openAiTokenizer"])
+    fun openAiTokenizer(): Tokenizer {
+        return ModelAwareTokenizer(openAiChatModelName)
     }
 }

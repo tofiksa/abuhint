@@ -68,30 +68,11 @@ class ConcretePineconeChatMemoryStore(
             matches: List<EmbeddingMatch<TextSegment>>
         ): List<EmbeddingMatch<TextSegment>> {
             return matches
-                .groupBy { normalizeForDedupe(it.embedded().text()) }
+                .groupBy { PineconeStoredMessage.normalizeForDedupe(it.embedded().text()) }
                 .mapNotNull { (_, groupedMatches) ->
-                    groupedMatches.maxWithOrNull(
-                        compareByDescending<EmbeddingMatch<TextSegment>> { it.score() }
-                            .thenByDescending { match ->
-                                val meta = match.embedded().metadata()
-                                meta.getLong("order") ?: meta.getLong("ts") ?: Long.MIN_VALUE
-                            }
-                    )
+                    groupedMatches.maxWithOrNull(PineconeStoredMessage::compareByScoreThenRecency)
                 }
-                .sortedWith(
-                    compareByDescending<EmbeddingMatch<TextSegment>> { it.score() }
-                        .thenByDescending { match ->
-                            val meta = match.embedded().metadata()
-                            meta.getLong("order") ?: meta.getLong("ts") ?: Long.MIN_VALUE
-                        }
-                )
-        }
-
-        private fun normalizeForDedupe(text: String): String {
-            return text
-                .lowercase()
-                .replace(Regex("\\s+"), " ")
-                .trim()
+                .sortedWith(Comparator(PineconeStoredMessage::compareByScoreThenRecency))
         }
     }
 
@@ -130,10 +111,7 @@ class ConcretePineconeChatMemoryStore(
 
             // Extract recent matches from already-fetched rawResults by metadata order (no extra Pinecone call)
             val recentMatches = rawResults
-                .sortedByDescending { match ->
-                    val meta = match.embedded().metadata()
-                    meta.getLong("order") ?: meta.getLong("ts") ?: Long.MIN_VALUE
-                }
+                .sortedWith { a, b -> -PineconeStoredMessage.compareByRecency(a, b) }
                 .take(3)
 
             val semanticResults = orderByScoreThenRecencyAndDedupe(rawResults)
@@ -145,7 +123,10 @@ class ConcretePineconeChatMemoryStore(
             val searchResults = mergePinnedWithResults(summaryMatch, mergeRecentWithSemantic(recentMatches, semanticResults))
             
             if (searchResults.isNotEmpty()) {
-                logger.info("Search returned ${searchResults.size} results for query: '${query.take(50)}...' (memoryId: $memoryId, namespace: ${memoryId.ifEmpty { "startup" }})")
+                logger.info(
+                    "Search returned ${searchResults.size} results for queryLength=${query.length} " +
+                        "(memoryId: $memoryId, namespace: ${memoryId.ifEmpty { "startup" }})",
+                )
             }
 
             // Filter results by token limit while maintaining relevance order
@@ -168,8 +149,10 @@ class ConcretePineconeChatMemoryStore(
                 }
             }
 
-            logger.info("Retrieved ${limitedResults.size} relevant messages from Pinecone for ID: $memoryId " +
-                    "(${tokenCount} tokens, query: '${query.take(50)}...', namespace: ${memoryId.ifEmpty { "startup" }})")
+            logger.info(
+                "Retrieved ${limitedResults.size} relevant messages from Pinecone for ID: $memoryId " +
+                    "(${tokenCount} tokens, queryLength=${query.length}, namespace: ${memoryId.ifEmpty { "startup" }})",
+            )
             
             if (limitedResults.isEmpty() && searchResults.isNotEmpty()) {
                 logger.warn("No messages passed token limit filter. Search returned ${searchResults.size} results but all exceeded token limit.")
@@ -193,10 +176,7 @@ class ConcretePineconeChatMemoryStore(
         val seen = mutableSetOf<String>()
 
         fun addIfNew(match: EmbeddingMatch<TextSegment>) {
-            val key = match.embedded().text()
-                .lowercase()
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val key = PineconeStoredMessage.normalizeForDedupe(match.embedded().text())
             if (seen.add(key)) {
                 merged.add(match)
             }
@@ -220,12 +200,9 @@ class ConcretePineconeChatMemoryStore(
             logger = logger
         )
         val summaries = matches.filter { match ->
-            match.embedded().text().startsWith("SYSTEM: Summary")
+            match.embedded().text().startsWith(PineconeStoredMessage.SUMMARY_PREFIX)
         }
-        return summaries.maxByOrNull { match ->
-            val meta = match.embedded().metadata()
-            meta.getLong("order") ?: meta.getLong("ts") ?: Long.MIN_VALUE
-        }
+        return summaries.maxWithOrNull { a, b -> PineconeStoredMessage.compareByRecency(a, b) }
     }
 
     private fun mergePinnedWithResults(
@@ -237,10 +214,7 @@ class ConcretePineconeChatMemoryStore(
         val seen = mutableSetOf<String>()
 
         fun addIfNew(match: EmbeddingMatch<TextSegment>) {
-            val key = match.embedded().text()
-                .lowercase()
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val key = PineconeStoredMessage.normalizeForDedupe(match.embedded().text())
             if (seen.add(key)) {
                 merged.add(match)
             }
@@ -268,33 +242,6 @@ class ConcretePineconeChatMemoryStore(
      * Parses a single TextSegment to a ChatMessage.
      * Expected format: "MESSAGE_TYPE: message content"
      */
-    private fun parseSegmentToChatMessage(segment: TextSegment): ChatMessage? {
-        val text = segment.text().trim()
-        if (text.isBlank()) return null
-        
-        // Split on first ": " to separate type from content
-        val colonIndex = text.indexOf(": ")
-        if (colonIndex == -1) {
-            logger.warn("Invalid message format (missing ': '): ${text.take(50)}")
-            return null
-        }
-        
-        val messageType = text.substring(0, colonIndex).trim()
-        val messageContent = text.substring(colonIndex + 2).trim()
-        
-        if (messageContent.isBlank()) {
-            logger.warn("Empty message content for type: $messageType")
-            return null
-        }
-        
-        return when {
-            messageType.uppercase().contains("USER") -> UserMessage(messageContent)
-            messageType.uppercase().contains("AI") || messageType.uppercase().contains("ASSISTANT") -> AiMessage(messageContent)
-            messageType.uppercase().contains("SYSTEM") -> SystemMessage(messageContent)
-            else -> {
-                logger.warn("Unknown message type: $messageType (content preview: ${messageContent.take(50)}...)")
-                null
-            }
-        }
-    }
+    private fun parseSegmentToChatMessage(segment: TextSegment): ChatMessage? =
+        PineconeStoredMessage.parseFormattedText(segment.text(), logger = logger)
 }

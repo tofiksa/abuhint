@@ -62,14 +62,8 @@ class MemoryContextService(
         query: String,
         maxTokens: Int,
         tokenizer: Tokenizer,
-    ): List<EmbeddingMatch<TextSegment>> {
-        val hasHistory = concretePineconeChatMemoryStore.hasStoredMessages(memoryId)
-        if (!hasHistory) {
-            log.info("No stored messages for chatId=$memoryId; skipping retrieval to avoid cold-start latency")
-            return emptyList()
-        }
-        return concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
-    }
+    ): List<EmbeddingMatch<TextSegment>> =
+        concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
 
     fun getChatHistory(memoryId: String): List<ChatMessage> =
         concretePineconeChatMemoryStore.getMessages(memoryId)
@@ -79,14 +73,13 @@ class MemoryContextService(
     private fun formatMessagesToContext(messages: List<ChatMessage>): String {
         if (messages.isEmpty()) return ""
         val contextBuilder = StringBuilder()
-        contextBuilder.append("Context recap (most recent first). Use citation tags like [memory#1] when referring to these turns:\n")
-        messages.forEachIndexed { index, message ->
+        contextBuilder.append("Context recap (earlier relevant turns):\n")
+        messages.forEach { message ->
             val text = getMessageText(message)
-            val recencyTag = "[memory#${index + 1}]"
             when (message) {
-                is UserMessage -> contextBuilder.append("$recencyTag User: $text\n")
-                is AiMessage -> contextBuilder.append("$recencyTag Assistant: $text\n")
-                is SystemMessage -> contextBuilder.append("$recencyTag System: $text\n")
+                is UserMessage -> contextBuilder.append("User: $text\n")
+                is AiMessage -> contextBuilder.append("Assistant: $text\n")
+                is SystemMessage -> contextBuilder.append("System: $text\n")
             }
         }
         contextBuilder.append("End of recap.\nCurrent conversation:\n")

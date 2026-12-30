@@ -37,6 +37,17 @@ interface TechAdvisorAssistant {
         Dagens dato og tid: {{dateTime}}
         """)
 
-    fun chat(@MemoryId chatId: String, @UserMessage userMessage: String, @V("uuid") uuid: String, @V("dateTime") dateTime: String): String
-    fun chatStream(@MemoryId chatId: String, @UserMessage userMessage: String, @V("uuid") uuid: String, @V("dateTime") dateTime: String): TokenStream
+    fun chat(
+        @MemoryId chatId: String,
+        @UserMessage("{{message}}") @V("message") message: String,
+        @V("uuid") uuid: String,
+        @V("dateTime") dateTime: String,
+    ): String
+
+    fun chatStream(
+        @MemoryId chatId: String,
+        @UserMessage("{{message}}") @V("message") message: String,
+        @V("uuid") uuid: String,
+        @V("dateTime") dateTime: String,
+    ): TokenStream
 }

@@ -1,6 +1,5 @@
 package no.josefus.abuhint.secretary
 
-import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
@@ -28,7 +27,7 @@ data class SecretaryTaskBackgroundCompletedEvent(
  */
 @Service
 class SecretaryFollowUpService(
-    private val secretaryAssistant: SecretaryAssistant,
+    private val secretaryChatService: SecretaryChatService,
     private val taskRepository: SecretaryTaskRepository,
     private val eventPublisher: ApplicationEventPublisher,
 ) {
@@ -82,7 +81,7 @@ class SecretaryFollowUpService(
         ChatIdContextHolder.set(task.chatId)
         TokenUsageContextHolder.set(ctx)
         return try {
-            secretaryAssistant.chat(
+            secretaryChatService.chatWithTaskResult(
                 chatMemoryKey(task.userId, task.chatId),
                 resultNote(task),
                 UUID.randomUUID().toString(),

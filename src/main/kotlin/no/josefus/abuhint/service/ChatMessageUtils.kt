@@ -7,22 +7,11 @@ import dev.langchain4j.data.message.UserMessage
 
 object ChatMessageUtils {
 
-    fun getMessageText(message: ChatMessage): String {
-        return when (message) {
-            is UserMessage -> extractText(message)
-            is AiMessage -> extractText(message)
-            is SystemMessage -> extractText(message)
+    fun getMessageText(message: ChatMessage): String =
+        when (message) {
+            is UserMessage -> message.singleText()
+            is AiMessage -> message.text().orEmpty()
+            is SystemMessage -> message.text().orEmpty()
             else -> ""
         }
-    }
-
-    private fun extractText(message: Any): String {
-        return try {
-            message.javaClass.getMethod("singleText").invoke(message) as? String
-                ?: message.javaClass.getMethod("text").invoke(message) as? String
-                ?: ""
-        } catch (e: Exception) {
-            message.toString().substringAfter("text=").substringBefore(",").substringBefore(")") ?: ""
-        }
-    }
 }

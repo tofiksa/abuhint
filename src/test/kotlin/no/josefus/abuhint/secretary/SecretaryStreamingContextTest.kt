@@ -17,12 +17,16 @@ import no.josefus.abuhint.agent.AgentRegistry
 import no.josefus.abuhint.controller.SecretaryController
 import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.ChatIdContextHolder
+import no.josefus.abuhint.service.MemoryContextResult
+import no.josefus.abuhint.service.MemoryContextService
+import no.josefus.abuhint.service.SimpleTokenizer
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -74,7 +78,7 @@ class SecretaryStreamingContextTest {
         .chatMemoryProvider { MessageWindowChatMemory.withMaxMessages(30) }
         .tools(SecretaryTaskTool(service))
         .build()
-    private val controller = SecretaryController(assistant)
+    private val controller = secretaryController(assistant)
 
     @AfterEach
     fun cleanup() {
@@ -176,7 +180,7 @@ class SecretaryStreamingContextTest {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("user-sync", null, emptyList())
 
-        SecretaryController(syncAssistant).chat("chat-sync", "web", UserChatRequest("Opprett oppgaven"))
+        secretaryController(syncAssistant).chat("chat-sync", "web", UserChatRequest("Opprett oppgaven"))
 
         val created = argumentCaptor<SecretaryTaskEntity>()
         verify(repository).save(created.capture())
@@ -202,8 +206,8 @@ class SecretaryStreamingContextTest {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("bob", null, emptyList())
 
-        SecretaryController(recordingAssistant).chat("alice", "web", UserChatRequest("Hei"))
-        SecretaryController(recordingAssistant).chatStream("alice", "web", UserChatRequest("Hei"))
+        secretaryController(recordingAssistant).chat("alice", "web", UserChatRequest("Hei"))
+        secretaryController(recordingAssistant).chatStream("alice", "web", UserChatRequest("Hei"))
 
         assertEquals(setOf<Any>("3:bob:alice"), memoryIds.toSet())
     }
@@ -276,6 +280,18 @@ class SecretaryStreamingContextTest {
         assertNotNull(pending.poll(2, TimeUnit.SECONDS), "Expected a model request")
 
     private fun response(message: AiMessage): ChatResponse = ChatResponse.builder().aiMessage(message).build()
+
+    private fun secretaryController(assistant: SecretaryAssistant): SecretaryController {
+        val memoryContext = mock<MemoryContextService> {
+            on { buildFinalUserMessage(any(), any(), any(), any()) } doAnswer { invocation ->
+                MemoryContextResult(
+                    effectiveChatId = invocation.getArgument(0),
+                    finalUserMessage = invocation.getArgument(1),
+                )
+            }
+        }
+        return SecretaryController(SecretaryChatService(assistant, memoryContext, SimpleTokenizer()))
+    }
 }
 
 /** Kjører TransactionTemplate-blokker uten database, siden repoene her er mocket. */
