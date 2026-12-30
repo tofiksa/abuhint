@@ -1,19 +1,21 @@
 package no.josefus.abuhint.repository
 
+import dev.langchain4j.data.document.Metadata
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
-import no.josefus.abuhint.service.ChatMessageUtils
-import dev.langchain4j.data.document.Metadata
-import dev.langchain4j.store.embedding.EmbeddingMatch
 import dev.langchain4j.data.segment.TextSegment
+import dev.langchain4j.store.embedding.EmbeddingMatch
+import no.josefus.abuhint.service.ChatMessageUtils
 import org.slf4j.Logger
 
 /**
  * Serialization format for chat rows stored in Pinecone (`TYPE: content`).
  */
 object PineconeStoredMessage {
+
+    const val SUMMARY_PREFIX: String = "SYSTEM: Summary"
 
     fun normalizeForDedupe(text: String): String =
         text.lowercase().replace(Regex("\\s+"), " ").trim()
@@ -24,28 +26,34 @@ object PineconeStoredMessage {
         return ts to order
     }
 
-    fun compareByRecency(
-        a: EmbeddingMatch<TextSegment>,
-        b: EmbeddingMatch<TextSegment>,
-    ): Int {
+    fun compareByRecency(a: EmbeddingMatch<TextSegment>, b: EmbeddingMatch<TextSegment>): Int {
         val (ats, aorder) = recencyKey(a.embedded().metadata())
         val (bts, border) = recencyKey(b.embedded().metadata())
         return compareValues(ats, bts).let { if (it != 0) it else compareValues(aorder, border) }
     }
 
-    fun shouldLoadFormattedText(formatted: String): Boolean {
-        if (!formatted.startsWith("SYSTEM: ")) return true
-        return formatted.startsWith("SYSTEM: Summary")
+    fun compareByScoreThenRecency(a: EmbeddingMatch<TextSegment>, b: EmbeddingMatch<TextSegment>): Int {
+        val byScore = b.score().compareTo(a.score())
+        if (byScore != 0) return byScore
+        return -compareByRecency(a, b)
     }
 
-    /**
-     * @param summaryAsUserMessage Summaries are mapped to [UserMessage] so they are not dropped
-     *   when LangChain4j replaces the single [SystemMessage] slot in chat memory.
-     */
-    fun parseFormattedText(
+    fun shouldLoadFormattedText(formatted: String): Boolean {
+        if (!formatted.startsWith("SYSTEM: ")) return true
+        return formatted.startsWith(SUMMARY_PREFIX)
+    }
+
+    fun parseFormattedText(formatted: String, logger: Logger? = null): ChatMessage? =
+        parseInternal(formatted, logger, mapSummaryToUser = false)
+
+    /** Warm-load maps summaries to user rows so they survive LangChain4j's single system slot. */
+    fun parseFormattedTextForWarmLoad(formatted: String, logger: Logger? = null): ChatMessage? =
+        parseInternal(formatted, logger, mapSummaryToUser = true)
+
+    private fun parseInternal(
         formatted: String,
-        logger: Logger? = null,
-        summaryAsUserMessage: Boolean = false,
+        logger: Logger?,
+        mapSummaryToUser: Boolean,
     ): ChatMessage? {
         val text = formatted.trim()
         if (text.isBlank()) return null
@@ -71,7 +79,7 @@ object PineconeStoredMessage {
             messageType.uppercase().contains("AI") || messageType.uppercase().contains("ASSISTANT") ->
                 AiMessage(messageContent)
             messageType.uppercase().contains("SYSTEM") -> {
-                if (summaryAsUserMessage && text.startsWith("SYSTEM: Summary")) {
+                if (mapSummaryToUser && text.startsWith(SUMMARY_PREFIX)) {
                     UserMessage("Summary of earlier conversation: $messageContent")
                 } else {
                     SystemMessage(messageContent)
@@ -84,31 +92,38 @@ object PineconeStoredMessage {
         }
     }
 
-    /** New rows after a sliding MessageWindowChatMemory trim (count stays at max). */
+    /**
+     * New chat rows to persist after [MessageWindowChatMemory] updates.
+     * System prompts are excluded from alignment because their text changes every turn.
+     */
     fun tailNewMessages(previous: List<ChatMessage>, current: List<ChatMessage>): List<ChatMessage> {
         if (current.isEmpty()) return emptyList()
         if (previous.isEmpty()) return current
-        if (current.size > previous.size) {
-            return current.subList(previous.size, current.size)
+
+        val prev = previous.withoutSystemPrompts()
+        val cur = current.withoutSystemPrompts()
+
+        if (cur.size > prev.size) {
+            val added = cur.size - prev.size
+            return current.takeLast(added)
         }
-        if (current.size == previous.size) {
-            val prevShifted = previous.drop(1)
-            val curWithoutNewest = current.dropLast(1)
-            if (prevShifted.size == curWithoutNewest.size &&
-                prevShifted.indices.all { i ->
-                    fingerprint(prevShifted[i]) == fingerprint(curWithoutNewest[i])
-                }
-            ) {
-                return current.takeLast(1)
+
+        for (k in 1..prev.size) {
+            val overlap = prev.size - k
+            if (overlap == 0 || overlap > cur.size) continue
+            val prevTail = prev.drop(k)
+            val curPrefix = cur.take(overlap)
+            if (prevTail.indices.all { i -> fingerprint(prevTail[i]) == fingerprint(curPrefix[i]) }) {
+                val newCount = cur.size - overlap
+                if (newCount <= 0) return emptyList()
+                return current.takeLast(newCount)
             }
         }
-        var prefix = 0
-        val limit = minOf(previous.size, current.size)
-        while (prefix < limit && fingerprint(previous[prefix]) == fingerprint(current[prefix])) {
-            prefix++
-        }
-        return current.subList(prefix, current.size)
+        return emptyList()
     }
+
+    private fun List<ChatMessage>.withoutSystemPrompts(): List<ChatMessage> =
+        filterNot { it is SystemMessage }
 
     private fun fingerprint(message: ChatMessage): String =
         "${message.type()}:${normalizeForDedupe(ChatMessageUtils.getMessageText(message))}"

@@ -30,12 +30,6 @@ abstract class PineconeChatMemoryStore(
         .expireAfterAccess(2, TimeUnit.HOURS)
         .build<String, MutableList<ChatMessage>>()
 
-    // Track the last stored message count per memory ID
-    protected val lastStoredCount = Caffeine.newBuilder()
-        .maximumSize(1000)
-        .expireAfterAccess(2, TimeUnit.HOURS)
-        .build<String, Int>()
-
     // Message counter for unique IDs
     private val messageCounters = ConcurrentHashMap<String, AtomicLong>()
 
@@ -122,7 +116,7 @@ abstract class PineconeChatMemoryStore(
             }
 
             val messages = sortedResults.mapNotNull { match ->
-                val parsed = parseSegmentToChatMessage(match.embedded(), summaryAsUserMessage = true)
+                val parsed = PineconeStoredMessage.parseFormattedTextForWarmLoad(match.embedded().text(), logger)
                 if (parsed == null) {
                     logger.debug("Failed to parse message segment: ${match.embedded().text().take(100)}")
                 }
@@ -148,15 +142,6 @@ abstract class PineconeChatMemoryStore(
     }
 
     /**
-     * Returns true if we have local cache or stored count for this memoryId,
-     * indicating prior messages exist.
-     */
-    fun hasStoredMessages(memoryId: String): Boolean {
-        if (memoryCache.getIfPresent(memoryId)?.isNotEmpty() == true) return true
-        return (lastStoredCount.getIfPresent(memoryId) ?: 0) > 0
-    }
-    
-    /**
      * Normalizes message type from LangChain4j format to our storage format.
      * Examples: "USER_MESSAGE" -> "USER", "AI_MESSAGE" -> "AI", "SYSTEM_MESSAGE" -> "SYSTEM"
      */
@@ -169,24 +154,12 @@ abstract class PineconeChatMemoryStore(
         }
     }
     
-    /**
-     * Helper method to parse TextSegment to ChatMessage.
-     */
-    private fun parseSegmentToChatMessage(segment: TextSegment, summaryAsUserMessage: Boolean): ChatMessage? =
-        PineconeStoredMessage.parseFormattedText(
-            segment.text(),
-            logger = logger,
-            summaryAsUserMessage = summaryAsUserMessage,
-        )
-
     private fun registerLoadedHistory(
         memoryId: String,
         messages: List<ChatMessage>,
         sortedSearchResults: List<dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment>>,
     ) {
         if (messages.isEmpty()) return
-        // Rows already live in Pinecone; count prevents re-insert on the next updateMessages.
-        lastStoredCount.put(memoryId, messages.size)
         val maxOrder = sortedSearchResults.maxOfOrNull { match ->
             match.embedded().metadata().getLong("order") ?: Long.MIN_VALUE
         } ?: Long.MIN_VALUE
@@ -227,9 +200,7 @@ abstract class PineconeChatMemoryStore(
             val currentCount = messages.size
 
             if (newMessages.isNotEmpty()) {
-                val previousCount = lastStoredCount.getIfPresent(id) ?: previousSnapshot.size
-                storeMessagesToPinecone(id, newMessages, embeddingStore, embeddingModel, previousCount)
-                lastStoredCount.put(id, currentCount)
+                storeMessagesToPinecone(id, newMessages, embeddingStore, embeddingModel)
 
                 logger.info("Stored ${newMessages.size} new messages to Pinecone for ID: $id (total: $currentCount)")
                 maybeStoreSummary(id, messages, embeddingStore, embeddingModel, currentCount)
@@ -250,7 +221,6 @@ abstract class PineconeChatMemoryStore(
         messages: List<ChatMessage>,
         embeddingStore: dev.langchain4j.store.embedding.EmbeddingStore<TextSegment>,
         embeddingModel: dev.langchain4j.model.embedding.EmbeddingModel,
-        startIndex: Int
     ) {
         val counter = messageCounters.computeIfAbsent(memoryId) { AtomicLong(0) }
         
@@ -311,7 +281,8 @@ abstract class PineconeChatMemoryStore(
         val summary = buildSummary(messages, keepRecent)
         if (summary.isBlank()) return
 
-        val summaryText = "SYSTEM: Summary (through turn ${currentCount - keepRecent}): $summary"
+        val summaryText =
+            "${PineconeStoredMessage.SUMMARY_PREFIX} (through turn ${currentCount - keepRecent}): $summary"
         val metadata = Metadata.from(
             mapOf(
                 "ts" to System.currentTimeMillis(),
@@ -346,7 +317,6 @@ abstract class PineconeChatMemoryStore(
     override fun deleteMessages(memoryId: Any) {
         val id = memoryId.toString()
         memoryCache.invalidate(id)
-        lastStoredCount.invalidate(id)
         messageCounters.remove(id)
         
         logger.info("Deleted chat memory cache for ID: $id (Pinecone data remains)")

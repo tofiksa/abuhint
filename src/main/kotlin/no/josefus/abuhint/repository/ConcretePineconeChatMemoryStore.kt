@@ -70,21 +70,9 @@ class ConcretePineconeChatMemoryStore(
             return matches
                 .groupBy { PineconeStoredMessage.normalizeForDedupe(it.embedded().text()) }
                 .mapNotNull { (_, groupedMatches) ->
-                    groupedMatches.maxWithOrNull(
-                        compareByDescending<EmbeddingMatch<TextSegment>> { it.score() }
-                            .thenByDescending { match ->
-                                val (ts, order) = PineconeStoredMessage.recencyKey(match.embedded().metadata())
-                                ts * 1_000_000 + order
-                            }
-                    )
+                    groupedMatches.maxWithOrNull(PineconeStoredMessage::compareByScoreThenRecency)
                 }
-                .sortedWith(
-                    compareByDescending<EmbeddingMatch<TextSegment>> { it.score() }
-                        .thenByDescending { match ->
-                            val (ts, order) = PineconeStoredMessage.recencyKey(match.embedded().metadata())
-                            ts * 1_000_000 + order
-                        }
-                )
+                .sortedWith(Comparator(PineconeStoredMessage::compareByScoreThenRecency))
         }
     }
 
@@ -188,10 +176,7 @@ class ConcretePineconeChatMemoryStore(
         val seen = mutableSetOf<String>()
 
         fun addIfNew(match: EmbeddingMatch<TextSegment>) {
-            val key = match.embedded().text()
-                .lowercase()
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val key = PineconeStoredMessage.normalizeForDedupe(match.embedded().text())
             if (seen.add(key)) {
                 merged.add(match)
             }
@@ -215,7 +200,7 @@ class ConcretePineconeChatMemoryStore(
             logger = logger
         )
         val summaries = matches.filter { match ->
-            match.embedded().text().startsWith("SYSTEM: Summary")
+            match.embedded().text().startsWith(PineconeStoredMessage.SUMMARY_PREFIX)
         }
         return summaries.maxWithOrNull { a, b -> PineconeStoredMessage.compareByRecency(a, b) }
     }
@@ -229,10 +214,7 @@ class ConcretePineconeChatMemoryStore(
         val seen = mutableSetOf<String>()
 
         fun addIfNew(match: EmbeddingMatch<TextSegment>) {
-            val key = match.embedded().text()
-                .lowercase()
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val key = PineconeStoredMessage.normalizeForDedupe(match.embedded().text())
             if (seen.add(key)) {
                 merged.add(match)
             }

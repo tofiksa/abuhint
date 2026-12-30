@@ -25,7 +25,7 @@ class SecretaryChatService(
     ): String =
         secretaryAssistant.chat(
             memoryId,
-            messageForModel(memoryId, userMessage, enrichMemory = true),
+            memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage,
             uuid,
             dateTime,
             invocationContext,
@@ -56,14 +56,9 @@ class SecretaryChatService(
     ): TokenStream =
         secretaryAssistant.chatStream(
             memoryId,
-            messageForModel(memoryId, userMessage, enrichMemory = true),
+            memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage,
             uuid,
             dateTime,
             invocationContext,
         )
-
-    private fun messageForModel(memoryId: String, userMessage: String, enrichMemory: Boolean): String {
-        if (!enrichMemory) return userMessage
-        return memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage
-    }
 }
