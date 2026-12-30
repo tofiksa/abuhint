@@ -81,7 +81,7 @@ class SecretaryFollowUpService(
         ChatIdContextHolder.set(task.chatId)
         TokenUsageContextHolder.set(ctx)
         return try {
-            secretaryChatService.chat(
+            secretaryChatService.chatWithTaskResult(
                 chatMemoryKey(task.userId, task.chatId),
                 resultNote(task),
                 UUID.randomUUID().toString(),

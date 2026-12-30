@@ -10,8 +10,8 @@ object ChatMessageUtils {
     fun getMessageText(message: ChatMessage): String =
         when (message) {
             is UserMessage -> message.singleText()
-            is AiMessage -> message.text()
-            is SystemMessage -> message.text()
+            is AiMessage -> message.text().orEmpty()
+            is SystemMessage -> message.text().orEmpty()
             else -> ""
         }
 }

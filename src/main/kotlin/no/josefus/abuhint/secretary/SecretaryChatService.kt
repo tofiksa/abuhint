@@ -16,11 +16,6 @@ class SecretaryChatService(
     private val openAiTokenizer: Tokenizer,
 ) {
 
-    fun enrichedUserMessage(memoryId: String, userMessage: String): String {
-        if (userMessage.trimStart().startsWith("[Oppgaveresultat]")) return userMessage
-        return memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage
-    }
-
     fun chat(
         memoryId: String,
         userMessage: String,
@@ -30,7 +25,23 @@ class SecretaryChatService(
     ): String =
         secretaryAssistant.chat(
             memoryId,
-            enrichedUserMessage(memoryId, userMessage),
+            messageForModel(memoryId, userMessage, enrichMemory = true),
+            uuid,
+            dateTime,
+            invocationContext,
+        )
+
+    /** Background task result: must not go through memory retrieval (would mask the [Oppgaveresultat] signal). */
+    fun chatWithTaskResult(
+        memoryId: String,
+        taskResultNote: String,
+        uuid: String,
+        dateTime: String,
+        invocationContext: InvocationParameters,
+    ): String =
+        secretaryAssistant.chat(
+            memoryId,
+            taskResultNote,
             uuid,
             dateTime,
             invocationContext,
@@ -45,9 +56,14 @@ class SecretaryChatService(
     ): TokenStream =
         secretaryAssistant.chatStream(
             memoryId,
-            enrichedUserMessage(memoryId, userMessage),
+            messageForModel(memoryId, userMessage, enrichMemory = true),
             uuid,
             dateTime,
             invocationContext,
         )
+
+    private fun messageForModel(memoryId: String, userMessage: String, enrichMemory: Boolean): String {
+        if (!enrichMemory) return userMessage
+        return memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage
+    }
 }

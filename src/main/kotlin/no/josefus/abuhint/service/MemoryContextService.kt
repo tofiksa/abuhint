@@ -6,10 +6,8 @@ import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.store.embedding.EmbeddingMatch
-import com.github.benmanes.caffeine.cache.Caffeine
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import org.springframework.stereotype.Service
-import java.util.concurrent.TimeUnit
 
 data class MemoryContextResult(
     /** Chat/memory id brukt for lagring og retrieval. */
@@ -25,12 +23,6 @@ class MemoryContextService(
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(MemoryContextService::class.java)
-
-    /** Namespaces where retrieval returned no hits and local store shows no history yet. */
-    private val skipRetrievalUntilStored = Caffeine.newBuilder()
-        .maximumSize(10_000)
-        .expireAfterAccess(2, TimeUnit.HOURS)
-        .build<String, Boolean>()
 
     /**
      * Manual Pinecone retrieval + context prep (samme logikk som tidligere ChatService).
@@ -70,26 +62,8 @@ class MemoryContextService(
         query: String,
         maxTokens: Int,
         tokenizer: Tokenizer,
-    ): List<EmbeddingMatch<TextSegment>> {
-        if (skipRetrievalUntilStored.getIfPresent(memoryId) == true) {
-            if (!concretePineconeChatMemoryStore.hasStoredMessages(memoryId)) {
-                return emptyList()
-            }
-            skipRetrievalUntilStored.invalidate(memoryId)
-        }
-        val results = concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(
-            memoryId,
-            query,
-            maxTokens,
-            tokenizer,
-        )
-        if (results.isEmpty() && !concretePineconeChatMemoryStore.hasStoredMessages(memoryId)) {
-            skipRetrievalUntilStored.put(memoryId, true)
-        } else if (results.isNotEmpty()) {
-            skipRetrievalUntilStored.invalidate(memoryId)
-        }
-        return results
-    }
+    ): List<EmbeddingMatch<TextSegment>> =
+        concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
 
     fun getChatHistory(memoryId: String): List<ChatMessage> =
         concretePineconeChatMemoryStore.getMessages(memoryId)

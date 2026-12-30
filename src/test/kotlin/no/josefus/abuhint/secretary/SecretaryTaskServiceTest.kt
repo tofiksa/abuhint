@@ -61,7 +61,7 @@ class SecretaryTaskServiceTest {
     private val worker = mock<WorkerExecutionService>()
     private val events = CopyOnWriteArrayList<Any>()
     private val secretaryChatService = mock<SecretaryChatService> {
-        on { chat(any(), any(), any(), any(), any()) } doReturn "Svar fra sekretæren"
+        on { chatWithTaskResult(any(), any(), any(), any(), any()) } doReturn "Svar fra sekretæren"
     }
     private val eventPublisher: ApplicationEventPublisher = ApplicationEventPublisher { event ->
         events.add(event)
@@ -155,7 +155,7 @@ class SecretaryTaskServiceTest {
 
         val message = delegateInBackground(task) { "Sol og 12 grader" }
 
-        verify(secretaryChatService).chat(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
+        verify(secretaryChatService).chatWithTaskResult(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
         assertEquals("Svar fra sekretæren", message.text)
         assertEquals(listOf(task.id.toString(), "c1", "u1"), listOf(message.taskId, message.chatId, message.userId))
         val view = snapshotTask()
@@ -171,7 +171,7 @@ class SecretaryTaskServiceTest {
 
         delegateInBackground(task) { error("Fant ingen kilder") }
 
-        verify(secretaryChatService).chat(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
+        verify(secretaryChatService).chatWithTaskResult(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
         assertEquals("Svar fra sekretæren", snapshotTask().followUpText)
     }
 
@@ -191,7 +191,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svikter`() {
-        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -200,7 +200,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `feilet oppgave får fast oppfølgingssvar når språkmodellen svikter`() {
-        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { error("Fant ingen kilder") }
 
@@ -209,7 +209,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svarer tomt`() {
-        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenReturn(" ")
+        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenReturn(" ")
 
         val message = delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -221,7 +221,7 @@ class SecretaryTaskServiceTest {
     fun `svar om et gammelt forsøk lagres ikke når et nytt er ferdig`() {
         val task = saveTask()
         val results = ArrayDeque(listOf({ error("Fant ingen kilder") }, { "Tre kilder" }))
-        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenAnswer {
             // Brukeren ber om et nytt forsøk mens sekretæren formulerer svaret om det forrige.
             service().delegateTask(task.id, "u1", baseContext())
             "Det feilet"
@@ -238,7 +238,7 @@ class SecretaryTaskServiceTest {
     @Test
     fun `nytt forsøk erstatter det forrige oppfølgingssvaret`() {
         val task = saveTask()
-        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
+        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
         delegateInBackground(task) { error("Fant ingen kilder") }
 
         val second = delegateInBackground(task) { "Tre kilder" }

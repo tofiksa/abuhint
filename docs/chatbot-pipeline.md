@@ -1,7 +1,7 @@
 # Chatbot Conversation Pipeline (Inventory)
 
 - **Endpoints**
-  - `/api/secretary/chat` → `SecretaryAssistant` (OpenAI model). Delegates tasks to agents, including the coach (`LangChain4jAssistant`).
+  - `/api/secretary/chat` → `SecretaryChatService` (Pinecone memory prep) → `SecretaryAssistant` (OpenAI model). Delegates tasks to agents, including the coach (`LangChain4jAssistant`).
   - `/api/tech-advisor/chat` → `ChatService.processGeminiChat` (Gemini model via `TechAdvisorAssistant`).
   - `chatId` is required for both: missing or empty gives 400.
 
