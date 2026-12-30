@@ -10,7 +10,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import no.josefus.abuhint.dto.ChatRequest
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
-import no.josefus.abuhint.repository.SecretaryAssistant
+import no.josefus.abuhint.secretary.SecretaryChatService
 import no.josefus.abuhint.secretary.SecretaryInvocationContext
 import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContextHolder
@@ -31,7 +31,7 @@ import java.util.UUID
 @RestController
 @RequestMapping("/api/secretary")
 class SecretaryController(
-    private val secretaryAssistant: SecretaryAssistant,
+    private val secretaryChatService: SecretaryChatService,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(SecretaryController::class.java)
@@ -73,7 +73,7 @@ class SecretaryController(
         ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(ctx)
         val reply = try {
-            secretaryAssistant.chat(
+            secretaryChatService.chat(
                 chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
             )
         } finally {
@@ -99,7 +99,7 @@ class SecretaryController(
         val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
 
         val emitter = SseEmitter(120_000L)
-        val tokenStream = secretaryAssistant.chatStream(
+        val tokenStream = secretaryChatService.chatStream(
             chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
         )
 

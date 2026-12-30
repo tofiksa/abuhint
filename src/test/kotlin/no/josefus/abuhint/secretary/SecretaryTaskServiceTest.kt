@@ -1,7 +1,6 @@
 package no.josefus.abuhint.secretary
 
 import no.josefus.abuhint.agent.AgentRegistry
-import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -61,7 +60,7 @@ class SecretaryTaskServiceTest {
 
     private val worker = mock<WorkerExecutionService>()
     private val events = CopyOnWriteArrayList<Any>()
-    private val assistant = mock<SecretaryAssistant> {
+    private val secretaryChatService = mock<SecretaryChatService> {
         on { chat(any(), any(), any(), any(), any()) } doReturn "Svar fra sekretæren"
     }
     private val eventPublisher: ApplicationEventPublisher = ApplicationEventPublisher { event ->
@@ -70,7 +69,9 @@ class SecretaryTaskServiceTest {
     }
     private var stoppedBeforeFollowUp = false
     // Lazy fordi oppfølgingstjenesten og eventPublisher trenger hverandre.
-    private val followUpService: SecretaryFollowUpService by lazy { SecretaryFollowUpService(assistant, taskRepository, eventPublisher) }
+    private val followUpService: SecretaryFollowUpService by lazy {
+        SecretaryFollowUpService(secretaryChatService, taskRepository, eventPublisher)
+    }
     private val executors = mutableListOf<ExecutorService>()
 
     @AfterEach
@@ -154,7 +155,7 @@ class SecretaryTaskServiceTest {
 
         val message = delegateInBackground(task) { "Sol og 12 grader" }
 
-        verify(assistant).chat(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
+        verify(secretaryChatService).chat(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
         assertEquals("Svar fra sekretæren", message.text)
         assertEquals(listOf(task.id.toString(), "c1", "u1"), listOf(message.taskId, message.chatId, message.userId))
         val view = snapshotTask()
@@ -170,7 +171,7 @@ class SecretaryTaskServiceTest {
 
         delegateInBackground(task) { error("Fant ingen kilder") }
 
-        verify(assistant).chat(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
+        verify(secretaryChatService).chat(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
         assertEquals("Svar fra sekretæren", snapshotTask().followUpText)
     }
 
@@ -182,7 +183,7 @@ class SecretaryTaskServiceTest {
         task.status = SecretaryTaskStatus.done
         taskRepository.save(task)
 
-        SecretaryFollowUpService(assistant, taskRepository, publisher)
+        SecretaryFollowUpService(secretaryChatService, taskRepository, publisher)
             .on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
 
         assertEquals(listOf<String?>("Svar fra sekretæren"), storedWhenSent)
@@ -190,7 +191,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svikter`() {
-        whenever(assistant.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -199,7 +200,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `feilet oppgave får fast oppfølgingssvar når språkmodellen svikter`() {
-        whenever(assistant.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { error("Fant ingen kilder") }
 
@@ -208,7 +209,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svarer tomt`() {
-        whenever(assistant.chat(any(), any(), any(), any(), any())).thenReturn(" ")
+        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenReturn(" ")
 
         val message = delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -220,7 +221,7 @@ class SecretaryTaskServiceTest {
     fun `svar om et gammelt forsøk lagres ikke når et nytt er ferdig`() {
         val task = saveTask()
         val results = ArrayDeque(listOf({ error("Fant ingen kilder") }, { "Tre kilder" }))
-        whenever(assistant.chat(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenAnswer {
             // Brukeren ber om et nytt forsøk mens sekretæren formulerer svaret om det forrige.
             service().delegateTask(task.id, "u1", baseContext())
             "Det feilet"
@@ -237,7 +238,7 @@ class SecretaryTaskServiceTest {
     @Test
     fun `nytt forsøk erstatter det forrige oppfølgingssvaret`() {
         val task = saveTask()
-        whenever(assistant.chat(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
+        whenever(secretaryChatService.chat(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
         delegateInBackground(task) { error("Fant ingen kilder") }
 
         val second = delegateInBackground(task) { "Tre kilder" }
@@ -458,7 +459,7 @@ class SecretaryTaskServiceTest {
             val at = checkNotNull(task.followUpAt)
             assertEquals(at.truncatedTo(ChronoUnit.MILLIS), at)
         }
-        verifyNoInteractions(assistant)
+        verifyNoInteractions(secretaryChatService)
     }
 
     @Test
@@ -483,7 +484,7 @@ class SecretaryTaskServiceTest {
         assertEquals("Sol og 12 grader", view.followUpText)
         val at = checkNotNull(view.followUpAt)
         assertEquals(at.truncatedTo(ChronoUnit.MILLIS), at)
-        verifyNoInteractions(assistant)
+        verifyNoInteractions(secretaryChatService)
         // Neste omstart skal ikke gi det samme svaret et nytt tidspunkt.
         service().recoverInterruptedWork()
         assertEquals(view, snapshotTask())
@@ -496,7 +497,7 @@ class SecretaryTaskServiceTest {
         service().recoverInterruptedWork()
 
         assertEquals("Jeg fikk dessverre ikke svar på «Research». Vil du at jeg prøver igjen?", snapshotTask().followUpText)
-        verifyNoInteractions(assistant)
+        verifyNoInteractions(secretaryChatService)
     }
 
     @Test
@@ -516,7 +517,7 @@ class SecretaryTaskServiceTest {
             override fun saveFollowUp(id: UUID, text: String, at: Instant, finishedAt: Instant) = error("Databasen er nede")
         }
 
-        SecretaryFollowUpService(assistant, failingRepository, eventPublisher)
+        SecretaryFollowUpService(secretaryChatService, failingRepository, eventPublisher)
             .on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
 
         assertEquals("Svar fra sekretæren", events.filterIsInstance<SecretaryAssistantMessageEvent>().single().text)

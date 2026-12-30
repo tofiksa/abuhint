@@ -62,14 +62,8 @@ class MemoryContextService(
         query: String,
         maxTokens: Int,
         tokenizer: Tokenizer,
-    ): List<EmbeddingMatch<TextSegment>> {
-        val hasHistory = concretePineconeChatMemoryStore.hasStoredMessages(memoryId)
-        if (!hasHistory) {
-            log.info("No stored messages for chatId=$memoryId; skipping retrieval to avoid cold-start latency")
-            return emptyList()
-        }
-        return concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
-    }
+    ): List<EmbeddingMatch<TextSegment>> =
+        concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
 
     fun getChatHistory(memoryId: String): List<ChatMessage> =
         concretePineconeChatMemoryStore.getMessages(memoryId)
