@@ -54,7 +54,7 @@ interface SecretaryAssistant {
     )
     fun chat(
         @MemoryId memoryId: String,
-        @UserMessage userMessage: String,
+        @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
         parameters: InvocationParameters,
@@ -87,7 +87,7 @@ interface SecretaryAssistant {
     )
     fun chatStream(
         @MemoryId memoryId: String,
-        @UserMessage userMessage: String,
+        @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
         parameters: InvocationParameters,

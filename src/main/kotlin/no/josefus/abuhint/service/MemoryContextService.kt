@@ -6,8 +6,10 @@ import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.store.embedding.EmbeddingMatch
+import com.github.benmanes.caffeine.cache.Caffeine
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import org.springframework.stereotype.Service
+import java.util.concurrent.TimeUnit
 
 data class MemoryContextResult(
     /** Chat/memory id brukt for lagring og retrieval. */
@@ -23,6 +25,12 @@ class MemoryContextService(
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(MemoryContextService::class.java)
+
+    /** Namespaces where retrieval returned no hits and local store shows no history yet. */
+    private val skipRetrievalUntilStored = Caffeine.newBuilder()
+        .maximumSize(10_000)
+        .expireAfterAccess(2, TimeUnit.HOURS)
+        .build<String, Boolean>()
 
     /**
      * Manual Pinecone retrieval + context prep (samme logikk som tidligere ChatService).
@@ -62,8 +70,26 @@ class MemoryContextService(
         query: String,
         maxTokens: Int,
         tokenizer: Tokenizer,
-    ): List<EmbeddingMatch<TextSegment>> =
-        concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
+    ): List<EmbeddingMatch<TextSegment>> {
+        if (skipRetrievalUntilStored.getIfPresent(memoryId) == true) {
+            if (!concretePineconeChatMemoryStore.hasStoredMessages(memoryId)) {
+                return emptyList()
+            }
+            skipRetrievalUntilStored.invalidate(memoryId)
+        }
+        val results = concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(
+            memoryId,
+            query,
+            maxTokens,
+            tokenizer,
+        )
+        if (results.isEmpty() && !concretePineconeChatMemoryStore.hasStoredMessages(memoryId)) {
+            skipRetrievalUntilStored.put(memoryId, true)
+        } else if (results.isNotEmpty()) {
+            skipRetrievalUntilStored.invalidate(memoryId)
+        }
+        return results
+    }
 
     fun getChatHistory(memoryId: String): List<ChatMessage> =
         concretePineconeChatMemoryStore.getMessages(memoryId)
@@ -73,14 +99,13 @@ class MemoryContextService(
     private fun formatMessagesToContext(messages: List<ChatMessage>): String {
         if (messages.isEmpty()) return ""
         val contextBuilder = StringBuilder()
-        contextBuilder.append("Context recap (most recent first). Use citation tags like [memory#1] when referring to these turns:\n")
-        messages.forEachIndexed { index, message ->
+        contextBuilder.append("Context recap (earlier relevant turns):\n")
+        messages.forEach { message ->
             val text = getMessageText(message)
-            val recencyTag = "[memory#${index + 1}]"
             when (message) {
-                is UserMessage -> contextBuilder.append("$recencyTag User: $text\n")
-                is AiMessage -> contextBuilder.append("$recencyTag Assistant: $text\n")
-                is SystemMessage -> contextBuilder.append("$recencyTag System: $text\n")
+                is UserMessage -> contextBuilder.append("User: $text\n")
+                is AiMessage -> contextBuilder.append("Assistant: $text\n")
+                is SystemMessage -> contextBuilder.append("System: $text\n")
             }
         }
         contextBuilder.append("End of recap.\nCurrent conversation:\n")

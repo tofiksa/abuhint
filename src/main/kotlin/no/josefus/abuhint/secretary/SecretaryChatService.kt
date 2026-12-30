@@ -16,8 +16,10 @@ class SecretaryChatService(
     private val openAiTokenizer: Tokenizer,
 ) {
 
-    fun enrichedUserMessage(memoryId: String, userMessage: String): String =
-        memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage
+    fun enrichedUserMessage(memoryId: String, userMessage: String): String {
+        if (userMessage.trimStart().startsWith("[Oppgaveresultat]")) return userMessage
+        return memoryContextService.buildFinalUserMessage(memoryId, userMessage, openAiTokenizer).finalUserMessage
+    }
 
     fun chat(
         memoryId: String,

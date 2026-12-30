@@ -84,7 +84,6 @@ langchain4j:
       read: 15s
 pinecone:
   api-key: ${PINECONE_API_KEY}
-  load-recent-on-cache-miss: true
 familie:
   google:
     client-id: ${GOOGLE_CLIENT_ID:}

@@ -116,20 +116,28 @@ abstract class PineconeChatMemoryStore(
                     minScore = 0.0,
                     logger = logger
                 )
-            
-            // Parse results to messages
-            val messages = searchResults.mapNotNull { match ->
+
+            val sortedResults = searchResults.sortedWith(
+                compareBy<dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment>> { match ->
+                    val meta = match.embedded().metadata()
+                    meta.getLong("ts") ?: Long.MIN_VALUE
+                }.thenBy { match ->
+                    val meta = match.embedded().metadata()
+                    meta.getLong("order") ?: Long.MIN_VALUE
+                },
+            )
+
+            val messages = sortedResults.mapNotNull { match ->
                 val parsed = parseSegmentToChatMessage(match.embedded())
                 if (parsed == null) {
                     logger.debug("Failed to parse message segment: ${match.embedded().text().take(100)}")
                 }
                 parsed
-            }
-            
-            // Don't update lastStoredCount here - we don't know the actual count
-            // It will be updated when updateMessages is called with the actual message list
-            // This prevents issues where we load fewer messages than actually exist
-            
+            }.dedupeConsecutiveByText()
+                .takeLast(100)
+
+            registerLoadedHistory(memoryId, messages, sortedResults)
+
             logger.info("Loaded ${messages.size} messages from Pinecone for ID: $memoryId (from ${searchResults.size} search results)")
             if (messages.isEmpty() && searchResults.isNotEmpty()) {
                 logger.warn("Found ${searchResults.size} search results but parsed 0 messages. This might indicate a format mismatch.")
@@ -173,6 +181,8 @@ abstract class PineconeChatMemoryStore(
     private fun parseSegmentToChatMessage(segment: TextSegment): ChatMessage? {
         val text = segment.text().trim()
         if (text.isBlank()) return null
+
+        if (!shouldLoadSegmentAsHistory(text)) return null
         
         val colonIndex = text.indexOf(": ")
         if (colonIndex == -1) return null
@@ -181,6 +191,7 @@ abstract class PineconeChatMemoryStore(
         val messageContent = text.substring(colonIndex + 2).trim()
         
         if (messageContent.isBlank()) return null
+        if (messageContent.startsWith("AiMessage {")) return null
         
         return when (messageType.uppercase()) {
             "USER" -> UserMessage(messageContent)
@@ -188,6 +199,43 @@ abstract class PineconeChatMemoryStore(
             "SYSTEM" -> SystemMessage(messageContent)
             else -> null
         }
+    }
+
+    private fun shouldLoadSegmentAsHistory(formattedText: String): Boolean {
+        if (!formattedText.startsWith("SYSTEM: ")) return true
+        return formattedText.startsWith("SYSTEM: Summary")
+    }
+
+    private fun registerLoadedHistory(
+        memoryId: String,
+        messages: List<ChatMessage>,
+        sortedSearchResults: List<dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment>>,
+    ) {
+        if (messages.isEmpty()) return
+        lastStoredCount.put(memoryId, messages.size)
+        val maxOrder = sortedSearchResults.maxOfOrNull { match ->
+            match.embedded().metadata().getLong("order") ?: Long.MIN_VALUE
+        } ?: Long.MIN_VALUE
+        if (maxOrder >= 0) {
+            messageCounters.computeIfAbsent(memoryId) { AtomicLong(0) }
+                .updateAndGet { existing -> maxOf(existing, maxOrder + 1) }
+        }
+    }
+
+    private fun List<ChatMessage>.dedupeConsecutiveByText(): List<ChatMessage> {
+        if (isEmpty()) return this
+        val deduped = mutableListOf<ChatMessage>()
+        var lastKey: String? = null
+        for (message in this) {
+            val key = no.josefus.abuhint.service.ChatMessageUtils.getMessageText(message)
+                .lowercase()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (key == lastKey) continue
+            lastKey = key
+            deduped.add(message)
+        }
+        return deduped
     }
 
     override fun updateMessages(memoryId: Any, messages: List<ChatMessage>) {

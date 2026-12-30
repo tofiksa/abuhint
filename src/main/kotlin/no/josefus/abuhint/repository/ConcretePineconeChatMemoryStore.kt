@@ -145,7 +145,10 @@ class ConcretePineconeChatMemoryStore(
             val searchResults = mergePinnedWithResults(summaryMatch, mergeRecentWithSemantic(recentMatches, semanticResults))
             
             if (searchResults.isNotEmpty()) {
-                logger.info("Search returned ${searchResults.size} results for query: '${query.take(50)}...' (memoryId: $memoryId, namespace: ${memoryId.ifEmpty { "startup" }})")
+                logger.info(
+                    "Search returned ${searchResults.size} results for queryLength=${query.length} " +
+                        "(memoryId: $memoryId, namespace: ${memoryId.ifEmpty { "startup" }})",
+                )
             }
 
             // Filter results by token limit while maintaining relevance order
@@ -168,8 +171,10 @@ class ConcretePineconeChatMemoryStore(
                 }
             }
 
-            logger.info("Retrieved ${limitedResults.size} relevant messages from Pinecone for ID: $memoryId " +
-                    "(${tokenCount} tokens, query: '${query.take(50)}...', namespace: ${memoryId.ifEmpty { "startup" }})")
+            logger.info(
+                "Retrieved ${limitedResults.size} relevant messages from Pinecone for ID: $memoryId " +
+                    "(${tokenCount} tokens, queryLength=${query.length}, namespace: ${memoryId.ifEmpty { "startup" }})",
+            )
             
             if (limitedResults.isEmpty() && searchResults.isNotEmpty()) {
                 logger.warn("No messages passed token limit filter. Search returned ${searchResults.size} results but all exceeded token limit.")
