@@ -302,7 +302,7 @@ class SecretaryTaskService(
             parentAgent = "SECRETARY",
         )
         return CompletableFuture.supplyAsync(
-            { workerExecutionService.run(execution.agentId, task.id, execution.brief, execution.userId, workerContext) },
+            { workerExecutionService.run(execution.agentId, task.id, execution.brief, workerContext) },
             workerExecutor,
         )
             .orTimeout(properties.workerTimeoutMs, MILLISECONDS)

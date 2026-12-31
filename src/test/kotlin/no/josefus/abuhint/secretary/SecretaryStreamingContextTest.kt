@@ -127,13 +127,12 @@ class SecretaryStreamingContextTest {
                 val execution = argumentCaptor<TaskExecutionEntity>()
                 whenever(executionRepository.save(execution.capture())).thenAnswer { it.arguments[0] }
                 whenever(executionRepository.findById(any())).thenAnswer { Optional.of(execution.firstValue) }
-                whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
+                whenever(worker.run(any(), any(), any(), any())).thenReturn("Tre kilder")
                 respondWithTool("delegateSecretaryTask", """{"taskId":"${task.id}"}""")
                 verify(worker).run(
                     AgentRegistry.IDs.RESEARCH,
                     task.id,
                     "Find three sources",
-                    "user-a",
                     TokenUsageContext("user-a", "chat-a", "SECRETARY", "android")
                         .copy(taskId = task.id.toString(), workerAgent = "RESEARCH", parentAgent = "SECRETARY"),
                 )
