@@ -207,6 +207,17 @@ class SecretaryPhoneCalendarContractTest(@Autowired context: WebApplicationConte
         chat(phoneCalendar).andExpect(content().json(TEXT_ONLY, JsonCompareMode.STRICT))
     }
 
+    @Test
+    fun `tom plass i avtalelista hoppes over og stopper ikke meldingen`() {
+        toolCalls = listOf(readCalendar)
+
+        chat(calendarOn("null,$TANNLEGE")).andExpect(content().json(TEXT_ONLY, JsonCompareMode.STRICT))
+
+        val result = toolResult("readPhoneCalendar")
+        assertThat(result["events"]).hasSize(1)
+        assertThat(result["truncated"].asBoolean()).isFalse()
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [

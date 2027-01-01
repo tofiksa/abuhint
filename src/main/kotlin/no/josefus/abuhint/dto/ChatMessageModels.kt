@@ -42,7 +42,7 @@ data class PhoneCalendarRequest(
     @field:Schema(description = "Slutt på tidsrommet avtalene dekker. Bare når access er on.", example = "2027-01-30T00:00:00+01:00")
     val to: String? = null,
     @field:Schema(description = "Avtalene i tidsrommet. Maks 200; resten kuttes.")
-    val events: List<PhoneCalendarEventRequest>? = null,
+    val events: List<PhoneCalendarEventRequest?>? = null,
     @field:Schema(description = "Sann når telefonen hadde flere avtaler enn den sendte")
     val truncated: Boolean? = null,
 )

@@ -43,7 +43,8 @@ class PhoneCalendarTurn(val zone: ZoneId, val access: PhoneCalendarAccess) {
             // Ukjent verdi eller manglende tidsrom: vi vet ikke hva lista dekker, så den brukes ikke.
             if (request.access != "on" || from == null || to == null) return PhoneCalendarAccess.Unavailable
 
-            val sent = request.events.orEmpty()
+            // JSON kan ha «null» som element i lista. En slik tom plass er ingen avtale og hoppes over.
+            val sent = request.events.orEmpty().filterNotNull()
             val events = sent.take(MAX_EVENTS).mapNotNull { event(it, zone) }
             return PhoneCalendarAccess.Shared(
                 from = from.toInstant(),
