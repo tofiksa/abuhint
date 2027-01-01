@@ -21,7 +21,7 @@ Sekretærens svar til brukeren når en oppgave blir ferdig etter at chat-svaret 
 _Unngå_: callback, bakgrunnssvar
 
 **Telefonkalender**:
-Kalenderen på brukerens telefon, slik appen sender den med én melding. Serveren lagrer den aldri.
+Kalenderen på brukerens telefon, slik appen sender den med én melding. Serveren lagrer aldri avtalelista. Svarteksten lagres som ellers, også når sekretæren gjengir en avtale i den.
 _Unngå_: enhetskalender
 
 **Vedlegg**:

@@ -1,7 +1,7 @@
 # Chatbot Conversation Pipeline (Inventory)
 
 - **Endpoints**
-  - `/api/secretary/chat` → `SecretaryChatService` (Pinecone memory prep) → `SecretaryAssistant` (OpenAI model). Delegates tasks to agents, including the coach (`LangChain4jAssistant`). Reads the phone's calendar from the optional `phoneCalendar` field with `PhoneCalendarTool` (see `README.md`); the events are never stored or embedded.
+  - `/api/secretary/chat` → `SecretaryChatService` (Pinecone memory prep) → `SecretaryAssistant` (OpenAI model). Delegates tasks to agents, including the coach (`LangChain4jAssistant`). Reads the phone's calendar from the optional `phoneCalendar` field with `PhoneCalendarTool` (see `README.md`); the event list is never stored or embedded, but the reply text is stored like any other reply.
   - `/api/tech-advisor/chat` → `ChatService.processGeminiChat` (Gemini model via `TechAdvisorAssistant`).
   - `chatId` is required for both: missing or empty gives 400.
 

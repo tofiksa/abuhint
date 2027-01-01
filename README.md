@@ -110,7 +110,8 @@ JPA_DDL_AUTO=update
 - Tidspunkter er ISO-8601 med offset. Heldagsavtaler har grenser på midnatt UTC og eksklusiv sluttdato, som i device-API-et.
 - Feltet stopper aldri en melding: flere enn 200 avtaler kortes ned og regnes som avkortet, tittel og sted kuttes på 500 tegn, og et felt som ikke lar seg lese regnes som `unavailable`.
 - Sekretæren leser avtalene med verktøyet `readPhoneCalendar` og foreslår nye med `proposePhoneCalendarEvent`. Serveren skriver aldri til kalenderen – brukeren lagrer forslaget selv i appen.
-- Avtalene logges ikke, lagres ikke i databasen og embeddes ikke i langtidsminnet. Det sekretæren leste, ligger bare i samtalens korttidsminne i RAM. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
+- Avtalelista logges ikke, lagres ikke i databasen og embeddes ikke i langtidsminnet. Det sekretæren leste, ligger bare i samtalens korttidsminne i RAM. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
+- Spørsmålet og svarteksten lagres som i alle andre samtaler. Gjengir sekretæren en avtale i svaret, blir den teksten derfor med i langtidsminnet.
 
 Svaret kan ha vedlegg, men bare når forespørselen hadde `phoneCalendar`:
 
