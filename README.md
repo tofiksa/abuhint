@@ -9,10 +9,10 @@ Welcome to **AbuHint**, a Kotlin-based Spring Boot application that combines the
 ## 🚀 Features
 
 ### 🤖 AI Assistants (personas)
-- **Sekretæren** – planlegger oppgaver og delegerer dem til agenter (OpenAI).
+- **Sekretæren** – planlegger oppgaver og delegerer dem til agenter (OpenAI). Leser kalenderen på brukerens telefon når appen sender den med meldingen, og foreslår nye avtaler som brukeren selv lagrer.
 - **Abu-hint** – teamleder-coach (OpenAI) som nås gjennom sekretæren, tools: e-post, PowerPoint, nettsøk, GitHub.
 - **Abdikverrulant** – techlead-coach (Gemini 2.5 Flash), tools: nettsøk.
-- **Familieplanleggern** – husholdnings-coach (OpenAI) som kobler mot brukerens Google-konto via OAuth2 for å lese/opprette kalenderhendelser og lage kategori-kalendere. Alle endringer går gjennom en propose → confirm-gate slik at brukeren må bekrefte i chat før agenten faktisk skriver til Google.
+- **Familieplanleggern** – husholdnings-coach (OpenAI) for kalenderen. Android-appen bruker telefonens kalender gjennom `/api/familie/device` (se `docs/device-calendar.md`). Eldre klienter bruker Google-versjonen, som kobler mot brukerens Google-konto via OAuth2 for å lese/opprette kalenderhendelser og lage kategori-kalendere. Alle endringer der går gjennom en propose → confirm-gate slik at brukeren må bekrefte i chat før agenten faktisk skriver til Google.
 
 ### 📧 Email Service
 - **Resend API Integration**:
@@ -84,6 +84,51 @@ DATASOURCE_USERNAME=sa
 DATASOURCE_PASSWORD=
 DATASOURCE_DRIVER=org.h2.Driver                    # org.postgresql.Driver for prod
 JPA_DDL_AUTO=update
+```
+
+### Telefonkalender i vanlig chat (sekretæren)
+
+`POST /api/secretary/chat` og `/api/secretary/chat/stream` tar et valgfritt felt `phoneCalendar` ved siden av `message`. Uten feltet er svaret som før.
+
+```json
+{
+  "message": "Hva skjer torsdag?",
+  "phoneCalendar": {
+    "access": "on",
+    "timezone": "Europe/Oslo",
+    "from": "2026-12-24T00:00:00+01:00",
+    "to": "2027-01-30T00:00:00+01:00",
+    "events": [
+      {"title": "Tannlege", "start": "2027-01-05T10:00:00+01:00", "end": "2027-01-05T11:00:00+01:00", "allDay": false, "location": "Storgata 1"}
+    ],
+    "truncated": false
+  }
+}
+```
+
+- `access` er `on`, `off` eller `unavailable`. Med `off` og `unavailable` sendes bare `access` og `timezone`. Ukjent verdi regnes som `unavailable`.
+- Tidspunkter er ISO-8601 med offset. Heldagsavtaler har grenser på midnatt UTC og eksklusiv sluttdato, som i device-API-et.
+- Feltet stopper aldri en melding: flere enn 200 avtaler kortes ned og regnes som avkortet, tittel og sted kuttes på 500 tegn, og et felt som ikke lar seg lese regnes som `unavailable`.
+- Sekretæren leser avtalene med verktøyet `readPhoneCalendar` og foreslår nye med `proposePhoneCalendarEvent`. Serveren skriver aldri til kalenderen – brukeren lagrer forslaget selv i appen.
+- Avtalelista logges ikke, lagres ikke i databasen og embeddes ikke i langtidsminnet. Det sekretæren leste, ligger bare i samtalens korttidsminne i RAM. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
+- Spørsmålet og svarteksten lagres som i alle andre samtaler. Gjengir sekretæren en avtale i svaret, blir den teksten derfor med i langtidsminnet.
+
+Svaret kan ha vedlegg, men bare når forespørselen hadde `phoneCalendar`:
+
+| Vedlegg | Når |
+|---------|-----|
+| `{"type": "event_proposal", "title", "start", "end", "timezone", "allDay", "location"}` | Sekretæren foreslår en avtale. `location` mangler når forslaget ikke har sted. |
+| `{"type": "calendar_settings"}` | Brukeren spør om kalenderen mens `access` er `off`. Høyst ett per svar. |
+
+I helt svar ligger vedleggene som egne elementer etter tekstelementet. I strømmen kommer hvert vedlegg som en navngitt hendelse etter tokens og rett før `[DONE]`:
+
+```
+data: Jeg foreslår tannlege tirsdag.
+
+event:attachment
+data: {"type":"event_proposal","title":"Tannlege","start":"2027-01-05T10:00:00+01:00","end":"2027-01-05T11:00:00+01:00","timezone":"Europe/Oslo","allDay":false,"location":"Storgata 1"}
+
+data: [DONE]
 ```
 
 ### Google OAuth setup (Familieplanleggern)
@@ -203,7 +248,13 @@ docker compose down      # stop and remove containers
 - See `docs/web-search.md` for web search env and failure modes.
 - `familie.*` block holds Google OAuth client + default timezone + AES-GCM token-encryption key. `spring.datasource` / `spring.jpa` default to H2 in-mem; override via `DATASOURCE_*` env vars for Postgres prod.
 
+### Phone calendar in the secretary chat
+- `PhoneCalendarTurn` – the phone's calendar for one chat request, read leniently from `phoneCalendar`, plus the attachments collected for the reply. Never persisted.
+- `PhoneCalendarTool` – LangChain4j `@Tool`s `readPhoneCalendar` and `proposePhoneCalendarEvent`. Answers `unavailable` outside a live request.
+- `ChatAttachment` – `event_proposal` and `calendar_settings`, sent after the reply text by `SecretaryController`.
+
 ### `familie/` package
+- `DeviceCalendarAssistant` + the `/api/familie/device` endpoints – the Family Planner chat on the phone's calendar, see `docs/device-calendar.md`. The rest of the package is the Google version for older clients.
 - `FamilieplanleggernProperties` / `FamilieplanleggernConfiguration` – binds the `familie.*` yml block and wires the `TokenCipher` bean (AES-256-GCM) used to encrypt Google tokens at rest.
 - `TokenCipher` + `JpaUserGoogleCredentialStore` – per-user credential persistence. Refresh-tokens never touch the DB in plaintext.
 - `GoogleOAuthController` + `GoogleOAuthServiceImpl` – start/callback/status/disconnect endpoints, one-shot state cache, deep-link redirect.

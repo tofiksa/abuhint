@@ -1,7 +1,6 @@
 package no.josefus.abuhint.secretary
 
 import no.josefus.abuhint.agent.AgentRegistry
-import no.josefus.abuhint.familie.FamilieChatService
 import no.josefus.abuhint.repository.DeliveryWorkerAssistant
 import no.josefus.abuhint.repository.GithubWorkerAssistant
 import no.josefus.abuhint.repository.LangChain4jAssistant
@@ -21,13 +20,9 @@ class WorkerExecutionService(
     private val githubWorker: GithubWorkerAssistant,
     private val coachWorker: LangChain4jAssistant,
     private val techWorker: TechAdvisorAssistant,
-    private val familieChatService: FamilieChatService,
 ) {
     /** Kjører briefen hos riktig worker. [context] er allerede merket med oppgave og worker. */
-    fun run(agentId: String, taskId: UUID, brief: String, userId: String, context: TokenUsageContext): String {
-        if (agentId == AgentRegistry.IDs.CALENDAR) {
-            return runCalendarWorker(SecretaryChatIds.familieWorkerMemoryId(taskId.toString()), brief, userId, context)
-        }
+    fun run(agentId: String, taskId: UUID, brief: String, context: TokenUsageContext): String {
         val memoryId = SecretaryChatIds.workerMemoryId(taskId.toString())
         val uuid = UUID.randomUUID().toString()
         val dateTime = LocalDateTime.now().toString()
@@ -43,22 +38,6 @@ class WorkerExecutionService(
         }
     }
 
-    private fun runCalendarWorker(
-        workerMemoryId: String,
-        brief: String,
-        userId: String,
-        context: TokenUsageContext,
-    ): String =
-        withRestoredThreadLocalsAfter {
-            familieChatService.processChat(
-                chatId = workerMemoryId,
-                userMessage = brief,
-                userId = userId,
-                metadata = null,
-                usageContext = context,
-            )
-        }
-
     /**
      * Ensures secretary (or caller) ChatId/token usage survives nested worker calls LangChain clears.
      */
@@ -69,19 +48,6 @@ class WorkerExecutionService(
             ChatIdContextHolder.set(workerMemoryId)
             TokenUsageContextHolder.set(workerCtx)
             return block()
-        } finally {
-            restore(prevChat, prevUsage)
-        }
-    }
-
-    /**
-     * [FamilieChatService.processChat] clears ThreadLocals internally; restore callers’ values afterwards.
-     */
-    private fun <T> withRestoredThreadLocalsAfter(block: () -> T): T {
-        val prevChat = ChatIdContextHolder.get()
-        val prevUsage = TokenUsageContextHolder.get()
-        return try {
-            block()
         } finally {
             restore(prevChat, prevUsage)
         }

@@ -19,3 +19,10 @@ _Unngå_: task, jobb
 **Oppfølgingssvar**:
 Sekretærens svar til brukeren når en oppgave blir ferdig etter at chat-svaret er sendt.
 _Unngå_: callback, bakgrunnssvar
+
+**Telefonkalender**:
+Kalenderen på brukerens telefon, slik appen sender den med én melding. Serveren lagrer aldri avtalelista. Svarteksten lagres som ellers, også når sekretæren gjengir en avtale i den.
+_Unngå_: enhetskalender
+
+**Vedlegg**:
+Noe appen kan vise ved siden av svarteksten, for eksempel et avtaleforslag eller en snarvei til innstillingene.

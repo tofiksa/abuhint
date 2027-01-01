@@ -87,7 +87,8 @@ These are inferred from the codebase; keep changes consistent.
 
 ## Repository Structure
 - `src/main/kotlin/no/josefus/abuhint` app code.
-  - `familie/` – Familieplanleggern agent package: `TokenCipher` + JPA credential store, Google OAuth service/controller, Google Calendar client, `FamilieplanleggernTool` (propose → confirm), `FamilieplanleggernAssistant` + `FamilieChatService` + `FamilieController`. When adding new Familieplanleggern functionality, keep mutating operations behind the propose/confirm gate and never log plaintext Google tokens.
+  - `secretary/` – the secretary's tasks and tools. `PhoneCalendarTurn` + `PhoneCalendarTool` let the secretary read the phone's calendar sent in `phoneCalendar` on `/api/secretary/chat` and `/chat/stream`, and propose events as `ChatAttachment`s the user saves in the app. The server never writes to the calendar. Never log event titles, places or times, and never persist or embed the event list – what the secretary read stays only in the in-memory chat window. The reply text is stored like any other reply, so an event the secretary repeats there does reach long-term memory; do not promise otherwise.
+  - `familie/` – Familieplanleggern package. The Android app uses the phone's calendar through `/api/familie/device` (`DeviceCalendarAssistant`, see `docs/device-calendar.md`). The Google version remains for older clients: `TokenCipher` + JPA credential store, Google OAuth service/controller, Google Calendar client, `FamilieplanleggernTool` (propose → confirm), `FamilieplanleggernAssistant` + `FamilieChatService` + `FamilieController`. When adding new Familieplanleggern functionality, keep mutating operations behind the propose/confirm gate and never log plaintext Google tokens.
 - `src/test/kotlin/no/josefus/abuhint` tests.
 - `docs/` contains behavior/design notes for the chatbot system.
 - `assets/` contains images.

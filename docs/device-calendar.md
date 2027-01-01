@@ -4,6 +4,10 @@ Android's current Family Planner uses `/api/familie/device`, not Google OAuth.
 The legacy `/api/familie/send`, `/stream`, history and OAuth endpoints remain
 available for older clients. Deploy this backend before the updated Android app.
 
+The secretary's ordinary chat reads the phone's calendar another way: the app sends it
+in `phoneCalendar` on `/api/secretary/chat`, see `README.md`. This document is only about
+the Family Planner chat.
+
 ## Endpoints (JWT required)
 
 - `GET /api/familie/device/{chatId}` returns `DeviceTurnResponse`.

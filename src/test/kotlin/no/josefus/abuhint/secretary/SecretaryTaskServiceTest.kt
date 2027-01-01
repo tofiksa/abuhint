@@ -101,9 +101,29 @@ class SecretaryTaskServiceTest {
     }
 
     @Test
+    fun `sekretæren har ingen kalenderagent å delegere til`() {
+        assertThrows<IllegalArgumentException> {
+            service().createTask(
+                userId = "u1",
+                clientChatId = "chat-a",
+                title = "Legg inn tannlege",
+                description = null,
+                assignedAgentId = "calendar",
+                requiresConfirmation = false,
+                acceptanceCriteria = null,
+            )
+        }
+        // Oppgaver som ble tildelt kalenderagenten før den ble fjernet, skal heller ikke kunne startes.
+        val oldTask = saveTask(assignedAgentId = "calendar")
+        assertThrows<IllegalArgumentException> { service().delegateTask(oldTask.id, "u1", baseContext()) }
+
+        verifyNoInteractions(worker)
+    }
+
+    @Test
     fun `fast worker returns done with result without backgrounding`() {
         val task = saveTask()
-        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("result text")
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("result text")
 
         val outcome = service().delegateTask(task.id, "u1", baseContext())
 
@@ -111,7 +131,6 @@ class SecretaryTaskServiceTest {
             AgentRegistry.IDs.RESEARCH,
             task.id,
             "Finn tre kilder",
-            "u1",
             baseContext().copy(taskId = task.id.toString(), workerAgent = "RESEARCH", parentAgent = "SECRETARY"),
         )
         assertFalse(outcome.backgrounded)
@@ -128,7 +147,7 @@ class SecretaryTaskServiceTest {
         val task = saveTask()
         val workerStarted = CountDownLatch(1)
         val releaseWorker = CountDownLatch(1)
-        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(worker.run(any(), any(), any(), any())).thenAnswer {
             workerStarted.countDown()
             assertTrue(releaseWorker.await(1, TimeUnit.SECONDS))
             "slow result"
@@ -253,7 +272,7 @@ class SecretaryTaskServiceTest {
         // Også når et tidligere forsøk fikk et: det gamle svaret gjelder ikke lenger.
         val task = saveTask()
         delegateInBackground(task) { error("Fant ingen kilder") }
-        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("Tre kilder")
 
         service().delegateTask(task.id, "u1", baseContext())
 
@@ -274,7 +293,7 @@ class SecretaryTaskServiceTest {
     fun `worker timeout fails task and late result does not overwrite failure`() {
         val task = saveTask()
         val releaseWorker = CountDownLatch(1)
-        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(worker.run(any(), any(), any(), any())).thenAnswer {
             releaseWorker.await(1, TimeUnit.SECONDS)
             "late result"
         }
@@ -297,7 +316,7 @@ class SecretaryTaskServiceTest {
     @Test
     fun `delegation publishes failed event with error message on worker exception`() {
         val task = saveTask()
-        whenever(worker.run(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("worker exploded"))
+        whenever(worker.run(any(), any(), any(), any())).thenThrow(IllegalStateException("worker exploded"))
 
         val outcome = service().delegateTask(task.id, "u1", baseContext())
 
@@ -316,7 +335,7 @@ class SecretaryTaskServiceTest {
 
         assertTrue(outcome.backgrounded)
         assertEquals(SecretaryTaskStatus.running, outcome.task.status)
-        verify(worker, times(0)).run(any(), any(), any(), any(), any())
+        verify(worker, times(0)).run(any(), any(), any(), any())
         assertTrue(events.isEmpty())
     }
 
@@ -324,7 +343,7 @@ class SecretaryTaskServiceTest {
     fun `concurrent delegateTask calls start only one worker`() {
         val task = saveTask()
         val releaseWorker = CountDownLatch(1)
-        whenever(worker.run(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(worker.run(any(), any(), any(), any())).thenAnswer {
             releaseWorker.await(1, TimeUnit.SECONDS)
             "result"
         }
@@ -343,7 +362,7 @@ class SecretaryTaskServiceTest {
         releaseWorker.countDown()
         awaitEvent { it is SecretaryTaskEvent && it.type == "task.done" }
 
-        verify(worker, times(1)).run(any(), any(), any(), any(), any())
+        verify(worker, times(1)).run(any(), any(), any(), any())
         assertEquals(1, executionRepository.findAllByTaskIdOrderByStartedAtDesc(task.id).size)
     }
 
@@ -358,7 +377,7 @@ class SecretaryTaskServiceTest {
         val stored = taskRepository.findById(task.id).orElseThrow()
         assertEquals(SecretaryTaskStatus.failed, stored.status)
         assertEquals("boom", stored.errorMessage)
-        verify(worker, times(0)).run(any(), any(), anyOrNull(), any(), any())
+        verify(worker, times(0)).run(any(), any(), anyOrNull(), any())
     }
 
     @Test
@@ -370,7 +389,7 @@ class SecretaryTaskServiceTest {
         assertEquals(SecretaryTaskStatus.waiting_for_confirmation, outcome.task.status)
         assertEquals(SecretaryTaskStatus.waiting_for_confirmation, taskRepository.findById(task.id).orElseThrow().status)
         assertEquals(listOf("task.needs_confirmation"), taskEventTypes())
-        verify(worker, times(0)).run(any(), any(), any(), any(), any())
+        verify(worker, times(0)).run(any(), any(), any(), any())
     }
 
     @Test
@@ -381,7 +400,7 @@ class SecretaryTaskServiceTest {
             assignedAgentId = AgentRegistry.IDs.DELIVERY,
             requiresConfirmation = true,
         )
-        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("levert")
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("levert")
 
         val outcome = service().delegateTask(task.id, "u1", baseContext())
 
@@ -502,7 +521,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `oppgave som ble ferdig før chat-svaret, får ikke oppfølgingssvar etter omstart`() {
-        whenever(worker.run(any(), any(), any(), any(), any())).thenReturn("Tre kilder")
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("Tre kilder")
         service().delegateTask(saveTask().id, "u1", baseContext())
 
         service().recoverInterruptedWork()
@@ -567,7 +586,7 @@ class SecretaryTaskServiceTest {
         doAnswer {
             releaseWorker.await(1, TimeUnit.SECONDS)
             work()
-        }.whenever(worker).run(any(), any(), any(), any(), any())
+        }.whenever(worker).run(any(), any(), any(), any())
         val service = service(SecretaryDelegationProperties(syncWaitMs = 5, workerTimeoutMs = 5_000), asyncExecutor())
 
         assertTrue(service.delegateTask(task.id, "u1", baseContext()).backgrounded)

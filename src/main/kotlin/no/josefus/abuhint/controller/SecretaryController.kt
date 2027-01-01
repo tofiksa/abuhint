@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import no.josefus.abuhint.dto.ChatRequest
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
+import no.josefus.abuhint.secretary.PhoneCalendarTurn
 import no.josefus.abuhint.secretary.SecretaryChatService
 import no.josefus.abuhint.secretary.SecretaryInvocationContext
 import no.josefus.abuhint.service.ChatIdContextHolder
@@ -41,6 +42,8 @@ class SecretaryController(
         description = """
             Sender en melding til sekretæren, som planlegger oppgaver og delegerer dem til agenter.
             Bruk samme chatId for å fortsette en eksisterende samtale.
+            Sender klienten `phoneCalendar`, kan svaret ha vedlegg etter tekstelementet:
+            `event_proposal` (forslag til avtale) og `calendar_settings` (snarvei til kalenderinnstillingene).
         """,
         parameters = [
             Parameter(
@@ -65,28 +68,37 @@ class SecretaryController(
         @RequestParam chatId: String,
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
-    ): ResponseEntity<List<OpenAiCompatibleContentItem>> {
+    ): ResponseEntity<List<Any>> {
         val uuid = UUID.randomUUID().toString()
-        val dateTime = LocalDateTime.now().toString()
+        val phoneCalendar = message.phoneCalendar?.let(PhoneCalendarTurn::from)
         val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
 
         ChatIdContextHolder.set(chatId)
         TokenUsageContextHolder.set(ctx)
         val reply = try {
             secretaryChatService.chat(
-                chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+                chatMemoryKey(ctx.userId, chatId),
+                message.message,
+                uuid,
+                dateTime(phoneCalendar),
+                SecretaryInvocationContext.from(ctx, phoneCalendar),
             )
         } finally {
             ChatIdContextHolder.clear()
             TokenUsageContextHolder.clear()
         }
 
-        return chatReply(reply)
+        val text = OpenAiCompatibleContentItem(type = "text", text = reply)
+        return ResponseEntity.ok(listOf(text) + phoneCalendar?.attachments.orEmpty())
     }
 
     @Operation(
         summary = "Stream melding til sekretær-assistenten (SSE)",
-        description = "Streamer svaret fra sekretær-agenten token for token via Server-Sent Events.",
+        description = """
+            Streamer svaret fra sekretær-agenten token for token via Server-Sent Events.
+            Sender klienten `phoneCalendar`, kommer vedlegg som navngitte hendelser (`event: attachment`)
+            med JSON på én datalinje, etter siste token og rett før `[DONE]`.
+        """,
     )
     @PostMapping("/chat/stream", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun chatStream(
@@ -95,12 +107,16 @@ class SecretaryController(
         @RequestBody message: ChatRequest,
     ): SseEmitter {
         val uuid = UUID.randomUUID().toString()
-        val dateTime = LocalDateTime.now().toString()
+        val phoneCalendar = message.phoneCalendar?.let(PhoneCalendarTurn::from)
         val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
 
         val emitter = SseEmitter(120_000L)
         val tokenStream = secretaryChatService.chatStream(
-            chatMemoryKey(ctx.userId, chatId), message.message, uuid, dateTime, SecretaryInvocationContext.from(ctx),
+            chatMemoryKey(ctx.userId, chatId),
+            message.message,
+            uuid,
+            dateTime(phoneCalendar),
+            SecretaryInvocationContext.from(ctx, phoneCalendar),
         )
 
         tokenStream
@@ -113,6 +129,10 @@ class SecretaryController(
             }
             .onCompleteResponse { _ ->
                 try {
+                    // Vedleggene sendes først når hele teksten er ute, så de aldri bryter inn mellom tokens.
+                    phoneCalendar?.attachments?.forEach { attachment ->
+                        emitter.send(SseEmitter.event().name("attachment").data(attachment, MediaType.APPLICATION_JSON))
+                    }
                     emitter.send(SseEmitter.event().data("[DONE]"))
                     emitter.complete()
                 } catch (e: Exception) {
@@ -148,4 +168,12 @@ class SecretaryController(
 
         return emitter
     }
+
+    // Klientens klokke når den er kjent, slik at «i morgen» blir riktig dag for brukeren.
+    private fun dateTime(phoneCalendar: PhoneCalendarTurn?): String =
+        if (phoneCalendar == null) {
+            LocalDateTime.now().toString()
+        } else {
+            "${LocalDateTime.now(phoneCalendar.zone)} (${phoneCalendar.zone.id})"
+        }
 }

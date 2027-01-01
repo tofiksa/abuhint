@@ -35,7 +35,7 @@ class SecretaryTaskTool(
     fun summarizeSecretaryTaskList(parameters: InvocationParameters): String =
         taskService.summarizeList(chatId(parameters), userId(parameters))
 
-    @Tool("Opprett en ny oppgave. status settes til proposed. assignedAgentId er valgfritt (research|delivery|github|coach|tech|calendar).")
+    @Tool("Opprett en ny oppgave. status settes til proposed. assignedAgentId er valgfritt (research|delivery|github|coach|tech).")
     fun createSecretaryTask(
         parameters: InvocationParameters,
         @P("Kort tittel") title: String,

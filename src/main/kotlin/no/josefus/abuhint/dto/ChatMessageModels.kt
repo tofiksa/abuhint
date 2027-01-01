@@ -1,11 +1,64 @@
 package no.josefus.abuhint.dto
 
 import io.swagger.v3.oas.annotations.media.Schema
+import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 
 @Schema(description = "Forespørsel med brukerens melding")
 data class ChatRequest(
     @field:Schema(description = "Meldingsteksten som sendes til assistenten", example = "Hva er de viktigste prinsippene for god teamledelse?")
     val message: String,
+    @field:Schema(description = "Telefonens kalender, sendt med meldingen. Brukes bare av sekretæren og lagres ikke.")
+    @JsonDeserialize(using = LenientPhoneCalendarDeserializer::class)
+    val phoneCalendar: PhoneCalendarRequest? = null,
+)
+
+// Et kalenderfelt som ikke lar seg lese, skal verken stoppe meldingen eller gi en feilmelding med
+// avtaledata som logges. Da regnes kalenderen som utilgjengelig.
+class LenientPhoneCalendarDeserializer : ValueDeserializer<PhoneCalendarRequest>() {
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): PhoneCalendarRequest {
+        // Hele feltet leses først, så resten av meldingen kan leses selv om innholdet er feil.
+        val field = context.readTree(parser)
+        return try {
+            context.readTreeAsValue(field, PhoneCalendarRequest::class.java)
+        } catch (_: JacksonException) {
+            PhoneCalendarRequest(access = "unavailable")
+        }
+    }
+}
+
+// Alle felt er valgfrie: en mangelfull kalender skal aldri stoppe selve meldingen.
+@Schema(description = "Avtalene telefonen deler for denne ene meldingen")
+data class PhoneCalendarRequest(
+    @field:Schema(description = "Kalendertilgangen i appen", allowableValues = ["on", "off", "unavailable"])
+    val access: String? = null,
+    @field:Schema(description = "Telefonens tidssone som IANA-navn", example = "Europe/Oslo")
+    val timezone: String? = null,
+    @field:Schema(description = "Start på tidsrommet avtalene dekker. Bare når access er on.", example = "2026-12-24T00:00:00+01:00")
+    val from: String? = null,
+    @field:Schema(description = "Slutt på tidsrommet avtalene dekker. Bare når access er on.", example = "2027-01-30T00:00:00+01:00")
+    val to: String? = null,
+    @field:Schema(description = "Avtalene i tidsrommet. Maks 200; resten kuttes.")
+    val events: List<PhoneCalendarEventRequest?>? = null,
+    @field:Schema(description = "Sann når telefonen hadde flere avtaler enn den sendte")
+    val truncated: Boolean? = null,
+)
+
+@Schema(description = "Én avtale fra telefonens kalender, i samme form som device-API-et bruker")
+data class PhoneCalendarEventRequest(
+    @field:Schema(description = "Tittel. Maks 500 tegn; resten kuttes.", example = "Tannlege")
+    val title: String? = null,
+    @field:Schema(description = "Start, ISO-8601 med offset. Heldagsavtaler: midnatt UTC.", example = "2027-01-05T10:00:00+01:00")
+    val start: String? = null,
+    @field:Schema(description = "Slutt, ISO-8601 med offset. Heldagsavtaler: eksklusiv midnatt UTC.", example = "2027-01-05T11:00:00+01:00")
+    val end: String? = null,
+    @field:Schema(description = "Sann for heldagsavtaler")
+    val allDay: Boolean? = null,
+    @field:Schema(description = "Sted. Maks 500 tegn; resten kuttes.", example = "Storgata 1")
+    val location: String? = null,
 )
 
 @Schema(description = "Svar fra assistenten")

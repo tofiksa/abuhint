@@ -51,15 +51,6 @@ class AgentRegistry {
             capabilities = listOf("web_search", "gemini"),
             workerToolBeans = listOf("webSearchTool"),
         ),
-        AgentDescriptor(
-            id = IDs.CALENDAR,
-            displayName = "Familieplanleggern",
-            description = "Google Kalender via Familieplanleggern (propose/confirm for mutasjoner).",
-            mutatesExternally = true,
-            riskLevel = WorkerRiskLevel.MEDIUM,
-            capabilities = listOf("calendar"),
-            workerToolBeans = emptyList(),
-        ),
     )
 
     private val byId: Map<String, AgentDescriptor> = agents.associateBy { it.id }
@@ -75,6 +66,5 @@ class AgentRegistry {
         const val GITHUB = "github"
         const val COACH = "coach"
         const val TECH = "tech"
-        const val CALENDAR = "calendar"
     }
 }
