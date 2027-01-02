@@ -114,6 +114,10 @@ Uten bryteren brukes de samme modellene som før, og ingenting sendes til Slipla
 
 Slå bryteren på i produksjon først når nøklene er klare (#57), og Android, iOS og web kan tømme samtaler på serveren. Ellers kan en bruker bli sittende med en låst samtale.
 
+**Tøm Pinecone-minnet før bryteren slås på**, også når den har vært av en periode. Minne som er lagret mens sjekken var av, er ikke sjekket og kan bli sendt til de vanlige modellene.
+
+Ved utrulling må også de gamle navnerommene i Pinecone slettes én gang. Minnet ligger nå under `ASSISTANT:bruker`, for eksempel `ABU_HINT:alice`. Navnerom med bare brukernavnet, `<lengde>:<bruker>:<chatId>` eller `worker-<taskId>` blir verken lest eller slettet av serveren, heller ikke når brukeren tømmer samtalen.
+
 ### Samtaler per assistent
 
 Alle kall krever JWT. `{assistant}` er `ABU_HINT`, `ABDIKVERRULANT` eller `FAMILIEPLANLEGGERN`.

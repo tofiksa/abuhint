@@ -42,7 +42,9 @@ Flyway V5 adds `device_calendar_session`. User ID + chat ID are hashed together 
 the row key. Model context, visible messages and recent idempotent responses survive
 server restarts. Production must use the existing persistent database configuration.
 Striped locks serialize same-session turns within a process; optimistic JPA versions
-reject conflicting updates across replicas. Retry with the same request ID, or send the same
+reject conflicting updates across replicas. `DELETE` only waits for turns in the same process,
+so it assumes a single replica: with more, a first turn on another replica can save the session
+after `204`. Retry with the same request ID, or send the same
 device `result` again with a new request ID after a lost HTTP response — the server replays the
 stored answer without calling the model or appending duplicate assistant text. Overlapping events
 from multiple selected calendars are deduplicated server-side before the model sees them.
