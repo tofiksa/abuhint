@@ -1,8 +1,10 @@
 package no.josefus.abuhint.secretary
 
+import no.josefus.abuhint.privacy.PrivacyCheckFailedException
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argThat
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -28,6 +30,17 @@ class SecretaryFollowUpServiceTest {
 
         verify(secretaryChatService, times(0)).answerTaskResult(any(), any())
         verify(publisher, times(0)).publishEvent(any<Any>())
+    }
+
+    @Test
+    fun `når oppgavesvaret ikke kan sjekkes, får brukeren en tekst uten innhold fra oppgaven`() {
+        val task = task(SecretaryTaskStatus.done).apply { resultSummary = "Kari har diabetes" }
+        whenever(repository.findById(task.id)).thenReturn(Optional.of(task))
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenThrow(PrivacyCheckFailedException())
+
+        service.on(SecretaryTaskBackgroundCompletedEvent(task.id, context))
+
+        verify(publisher).publishEvent(argThat<Any> { (this as SecretaryAssistantMessageEvent).text == "«Været neste uke» er ferdig." })
     }
 
     private fun task(status: SecretaryTaskStatus) = SecretaryTaskEntity(

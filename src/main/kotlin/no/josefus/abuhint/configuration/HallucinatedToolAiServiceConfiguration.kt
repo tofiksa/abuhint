@@ -9,8 +9,8 @@ import dev.langchain4j.rag.RetrievalAugmentor
 import dev.langchain4j.rag.content.retriever.ContentRetriever
 import dev.langchain4j.service.AiServices
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler
-import dev.langchain4j.service.tool.ToolExecutionErrorHandler
 import dev.langchain4j.service.tool.ToolProvider
+import no.josefus.abuhint.secretary.StopTurnOnPrivacyError
 import org.springframework.aop.support.AopUtils
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.FactoryBean
@@ -63,9 +63,6 @@ class HallucinatedToolAiServiceConfiguration {
             clazz.fieldValue("retrievalAugmentor", delegate)?.let { builder = builder.retrievalAugmentor(it as RetrievalAugmentor) }
             clazz.fieldValue("moderationModel", delegate)?.let { builder = builder.moderationModel(it as ModerationModel) }
             clazz.fieldValue("toolProvider", delegate)?.let { builder = builder.toolProvider(it as ToolProvider) }
-            clazz.fieldValue("toolExecutionErrorHandler", delegate)?.let {
-                builder = builder.toolExecutionErrorHandler(it as ToolExecutionErrorHandler)
-            }
             clazz.fieldValue("toolArgumentsErrorHandler", delegate)?.let {
                 builder = builder.toolArgumentsErrorHandler(it as ToolArgumentsErrorHandler)
             }
@@ -88,6 +85,7 @@ class HallucinatedToolAiServiceConfiguration {
 
             return builder
                 .hallucinatedToolNameStrategy(recovery::recover)
+                .toolExecutionErrorHandler(StopTurnOnPrivacyError)
                 .build()
         }
 

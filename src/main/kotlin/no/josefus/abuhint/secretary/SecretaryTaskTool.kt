@@ -28,6 +28,7 @@ class SecretaryTaskTool(
     @Tool("List alle oppgaver for denne samtalen som JSON.")
     fun listSecretaryTasks(parameters: InvocationParameters): String {
         val tasks = taskService.listTasks(chatId(parameters), userId(parameters))
+        approveResults(parameters, tasks)
         return json.writeValueAsString(tasks.map { it.toView() })
     }
 
@@ -81,7 +82,7 @@ class SecretaryTaskTool(
             requiresConfirmation = requiresConfirmation,
             acceptanceCriteria = acceptanceCriteria,
         )
-        return json.writeValueAsString(updated.toView())
+        return approvedJson(parameters, updated)
     }
 
     @Tool("Sett status ready. Bruk kun som mellomsteg før delegateSecretaryTask i samme tur — ikke la oppgaven bli liggende på ready når brukeren venter på svar.")
@@ -106,7 +107,7 @@ class SecretaryTaskTool(
     ): String {
         val id = UUID.fromString(taskId)
         val t = taskService.markDone(id, userId(parameters))
-        return json.writeValueAsString(t.toView())
+        return approvedJson(parameters, t)
     }
 
     @Tool("Delegér oppgaven til valgt worker. Venter kort; returnerer enten status=done med resultSummary, eller status=running med backgrounded=true hvis workeren fortsatt jobber.")
@@ -117,6 +118,7 @@ class SecretaryTaskTool(
         val id = UUID.fromString(taskId)
         val ctx = SecretaryInvocationContext.require(parameters)
         val delegated = taskService.delegateTask(id, ctx.userId, ctx)
+        approveResults(parameters, listOf(delegated.task))
         val response: ObjectNode = json.valueToTree(delegated.task.toView())
         response.put("backgrounded", delegated.backgrounded)
         return json.writeValueAsString(response)
@@ -129,7 +131,18 @@ class SecretaryTaskTool(
     ): String {
         val id = UUID.fromString(taskId)
         val t = taskService.getTask(id, userId(parameters)) ?: return """{"error":"not found"}"""
-        return json.writeValueAsString(t.toView())
+        return approvedJson(parameters, t)
+    }
+
+    private fun approvedJson(parameters: InvocationParameters, task: SecretaryTaskEntity): String {
+        approveResults(parameters, listOf(task))
+        return json.writeValueAsString(task.toView())
+    }
+
+    // Alle svarene sjekkes i ett kall, så en lang oppgaveliste ikke gir ett kall per oppgave.
+    private fun approveResults(parameters: InvocationParameters, tasks: List<SecretaryTaskEntity>) {
+        val notes = tasks.filter { it.hasResult() }.map { it.resultNote() }
+        if (notes.isNotEmpty()) SecretaryInvocationContext.taskResultCheck(parameters).approve(notes.joinToString("\n\n"))
     }
 
     private fun parseStatus(raw: String): SecretaryTaskStatus =

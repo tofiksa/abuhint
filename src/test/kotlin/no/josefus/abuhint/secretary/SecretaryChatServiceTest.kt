@@ -1,6 +1,7 @@
 package no.josefus.abuhint.secretary
 
 import no.josefus.abuhint.dto.PhoneCalendarRequest
+import dev.langchain4j.agent.tool.ToolExecutionRequest
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.service.AiServices
@@ -26,7 +27,10 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
+import org.mockito.kotlin.whenever
+import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -38,10 +42,13 @@ class SecretaryChatServiceTest {
     private val memoryContext = mock<MemoryContextService> {
         on { recap(any(), any(), any(), any()) } doReturn "Tidligere: liker te"
     }
+    private val taskService = mock<SecretaryTaskService>()
     private val assistant = AiServices.builder(SecretaryAssistant::class.java)
         .chatModel(model)
         .streamingChatModel(model.streaming)
         .chatMemoryProvider { ConversationMemory(ConversationId.fromMemoryId(it as String)!!, conversationLog) }
+        .tools(SecretaryTaskTool(taskService))
+        .toolExecutionErrorHandler(StopTurnOnPrivacyError)
         .build()
     private val service = service(ScriptedPrivacy(conversationLog, enabled = false))
     private val privacy = ScriptedPrivacy(conversationLog, enabled = true)
@@ -206,4 +213,146 @@ class SecretaryChatServiceTest {
             privacy.router,
             privacy.euAssistants,
         )
+
+    @Test
+    fun `godkjent oppgavesvar gir vanlig svar som ikke blir søkbart i Pinecone`() {
+        finishedTask("Sol i Oslo")
+        privacy.classifier.replies += listOf(AiMessage.from("OK"), AiMessage.from("OK"))
+        model.replies += listOf(callGetTask(), AiMessage.from("Det blir sol."))
+
+        assertEquals("Det blir sol.", checkedService.chat(usageContext, "hent svaret", null))
+
+        assertTrue(privacy.classifier.requests.last().toString().contains("Sol i Oslo"))
+        assertTrue(privacy.euModel.requests.isEmpty())
+        verifyNoInteractions(pinecone)
+    }
+
+    @Test
+    fun `for personlig oppgavesvar skrives av EU-modellen og låser samtalen`() {
+        finishedTask("Kari har diabetes")
+        privacy.classifier.replies += listOf(AiMessage.from("OK"), AiMessage.from("PRIVAT"))
+        model.replies += callGetTask()
+        privacy.euModel.replies += AiMessage.from("Her er svaret.")
+
+        assertEquals("Her er svaret.", checkedService.chat(usageContext, "hent svaret", null))
+
+        assertTrue(privacy.euModel.requests.single().toString().contains("Kari har diabetes"))
+        assertFalse(model.requests.toString().contains("Kari har diabetes"))
+        assertTrue(conversationLog.isLockedToEu(alice))
+        verifyNoInteractions(pinecone)
+    }
+
+    @Test
+    fun `strømmen fortsetter fra EU-modellen når oppgavesvaret er for personlig`() {
+        finishedTask("Kari har diabetes")
+        privacy.classifier.replies += listOf(AiMessage.from("OK"), AiMessage.from("PRIVAT"))
+        model.replies += callGetTask(text = "Et øyeblikk. ")
+        privacy.euModel.replies += AiMessage.from("Her er svaret.")
+        val listener = RecordingListener()
+
+        checkedService.chatStream(usageContext, "hent svaret", null, listener)
+
+        assertEquals(listOf("Et øyeblikk. ", "Her er svaret."), listener.tokens)
+        assertEquals(listOf("Her er svaret."), listener.replies)
+        assertTrue(listener.errors.isEmpty())
+        assertFalse(model.requests.toString().contains("Kari har diabetes"))
+    }
+
+    @Test
+    fun `turen stopper når oppgavesvaret ikke kan sjekkes`() {
+        finishedTask("Kari har diabetes")
+        privacy.classifier.replies += listOf(AiMessage.from("OK"), AiMessage.from("vet ikke"))
+        model.replies += callGetTask()
+
+        assertThrows<PrivacyCheckFailedException> { checkedService.chat(usageContext, "hent svaret", null) }
+
+        assertFalse(model.requests.toString().contains("Kari har diabetes"))
+        assertTrue(privacy.euModel.requests.isEmpty())
+    }
+
+    @Test
+    fun `strømmen får sendefeil og neste tur slipper til når EU-modellen feiler etter oppgavesvaret`() {
+        finishedTask("Kari har diabetes")
+        privacy.classifier.replies += listOf(AiMessage.from("OK"), AiMessage.from("PRIVAT"))
+        model.replies += callGetTask()
+        privacy.euModel.failure = IllegalStateException("nede")
+        val listener = RecordingListener()
+
+        checkedService.chatStream(usageContext, "hent svaret", null, listener)
+        assertEquals(1, listener.errors.size)
+
+        privacy.euModel.failure = null
+        privacy.euModel.replies += AiMessage.from("Hei igjen!")
+        assertEquals("Hei igjen!", checkedService.chat(usageContext, "hei", null))
+    }
+
+    @Test
+    fun `med sjekken av når oppgavesvaret den vanlige modellen, men ikke Pinecone`() {
+        finishedTask("Kari har diabetes")
+        model.replies += listOf(callGetTask(), AiMessage.from("Her er svaret."))
+
+        assertEquals("Her er svaret.", service.chat(usageContext, "hent svaret", null))
+
+        assertTrue(model.requests.last().toString().contains("Kari har diabetes"))
+        verifyNoInteractions(pinecone)
+    }
+
+    @Test
+    fun `for personlig oppfølgingssvar skrives av EU-modellen og låser samtalen`() {
+        privacy.classifier.replies += AiMessage.from("PRIVAT")
+        privacy.euModel.replies += AiMessage.from("Her er svaret.")
+
+        assertEquals("Her er svaret.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nKari har diabetes"))
+
+        assertTrue(model.requests.isEmpty())
+        assertTrue(conversationLog.isLockedToEu(alice))
+    }
+
+    @Test
+    fun `godkjent oppfølgingssvar skrives av den vanlige modellen`() {
+        privacy.classifier.replies += AiMessage.from("OK")
+        model.replies += AiMessage.from("Det blir sol.")
+
+        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nSol"))
+
+        assertTrue(privacy.euModel.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `oppfølgingssvar i en låst samtale blir i EU`() {
+        conversationLog.lockToEu(alice)
+        privacy.euModel.replies += AiMessage.from("Det blir sol.")
+
+        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nSol"))
+
+        assertTrue(model.requests.isEmpty())
+    }
+
+    private val taskId = UUID.randomUUID()
+
+    private fun finishedTask(result: String) {
+        whenever(taskService.getTask(taskId, "alice")) doReturn SecretaryTaskEntity(
+            id = taskId,
+            userId = "alice",
+            chatId = "chat",
+            title = "Oppslag",
+            description = null,
+            status = SecretaryTaskStatus.done,
+            assignedAgentId = "research",
+            delegatedBrief = null,
+            resultSummary = result,
+            errorMessage = null,
+            acceptanceCriteria = null,
+        )
+    }
+
+    private fun callGetTask(text: String? = null): AiMessage {
+        val call = ToolExecutionRequest.builder()
+            .id("1")
+            .name("getSecretaryTask")
+            .arguments("""{"taskId":"$taskId"}""")
+            .build()
+        return AiMessage.builder().text(text).toolExecutionRequests(listOf(call)).build()
+    }
 }

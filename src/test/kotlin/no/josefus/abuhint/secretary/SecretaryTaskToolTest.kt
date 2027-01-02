@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.time.Instant
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 @ExtendWith(MockitoExtension::class)
@@ -51,6 +52,25 @@ class SecretaryTaskToolTest {
         val json = SecretaryTaskTool(taskService).listSecretaryTasks(parameters)
 
         assertTrue(json.contains("\"followUpAt\":\"2026-01-02T03:04:05.678Z\""))
+    }
+
+    @Test
+    fun `et oppgavesvar som ikke kan sjekkes, gis ikke til modellen`() {
+        val task = SecretaryTaskEntity(
+            userId = "user-a",
+            chatId = "chat-a",
+            title = "Været",
+            description = null,
+            status = SecretaryTaskStatus.done,
+            assignedAgentId = null,
+            delegatedBrief = null,
+            resultSummary = "Sol og 12 grader",
+            errorMessage = null,
+            acceptanceCriteria = null,
+        )
+        whenever(taskService.listTasks("chat-a", "user-a")).thenReturn(listOf(task))
+
+        assertFailsWith<IllegalStateException> { SecretaryTaskTool(taskService).listSecretaryTasks(parameters) }
     }
 
     @Test

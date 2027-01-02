@@ -35,17 +35,22 @@ class SecretaryChatService(
         val id = conversationId(usageContext)
         return turns.run(id) {
             val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
+            val check = taskResultCheck(id)
             val reply = withTokenUsageContext(usageContext) {
-                assistant(route, phoneCalendar).chat(
-                    id.memoryId,
-                    message,
-                    UUID.randomUUID().toString(),
-                    dateTime(phoneCalendar),
-                    recap(route, id, message),
-                    SecretaryInvocationContext.from(usageContext, phoneCalendar),
-                )
+                try {
+                    assistant(route, phoneCalendar).chat(
+                        id.memoryId,
+                        message,
+                        UUID.randomUUID().toString(),
+                        dateTime(phoneCalendar),
+                        recap(route, id, message),
+                        SecretaryInvocationContext.from(usageContext, phoneCalendar, check),
+                    )
+                } catch (e: TooPersonalTaskResult) {
+                    answerInEu(id, usageContext, e.note)
+                }
             }
-            remember(route, id, message, reply)
+            if (!check.usedTaskResult) remember(route, id, message, reply)
             reply
         }
     }
@@ -54,15 +59,21 @@ class SecretaryChatService(
     fun answerTaskResult(usageContext: TokenUsageContext, taskResultNote: String): String {
         val id = conversationId(usageContext)
         return turns.run(id) {
+            val route = privacyRouter.route(id, taskResultNote)
             withTokenUsageContext(usageContext) {
-                secretaryAssistant.chat(
-                    id.memoryId,
-                    taskResultNote,
-                    UUID.randomUUID().toString(),
-                    dateTime(phoneCalendar = null),
-                    recap = "",
-                    SecretaryInvocationContext.from(usageContext),
-                )
+                try {
+                    assistant(route, phoneCalendar = null).chat(
+                        id.memoryId,
+                        taskResultNote,
+                        UUID.randomUUID().toString(),
+                        dateTime(phoneCalendar = null),
+                        recap = "",
+                        SecretaryInvocationContext.from(usageContext, taskResultCheck = taskResultCheck(id)),
+                    )
+                } catch (e: TooPersonalTaskResult) {
+                    // Sekretæren kan slå opp en annen oppgave mens den svarer på denne.
+                    answerInEu(id, usageContext, e.note)
+                }
             }
         }
     }
@@ -76,6 +87,7 @@ class SecretaryChatService(
         val id = conversationId(usageContext)
         turns.stream(id, listener) { turn ->
             val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
+            val check = taskResultCheck(id)
             withTokenUsageContext(usageContext) {
                 assistant(route, phoneCalendar).chatStream(
                     id.memoryId,
@@ -83,16 +95,57 @@ class SecretaryChatService(
                     UUID.randomUUID().toString(),
                     dateTime(phoneCalendar),
                     recap(route, id, message),
-                    SecretaryInvocationContext.from(usageContext, phoneCalendar),
+                    SecretaryInvocationContext.from(usageContext, phoneCalendar, check),
                 ).sendTo(object : ReplyListener by turn {
                     override fun onComplete(reply: String) {
-                        remember(route, id, message, reply)
+                        if (!check.usedTaskResult) remember(route, id, message, reply)
                         turn.onComplete(reply)
+                    }
+
+                    override fun onError(error: Throwable) {
+                        if (error is TooPersonalTaskResult) {
+                            streamFromEu(id, usageContext, error.note, turn)
+                        } else {
+                            turn.onError(error)
+                        }
                     }
                 })
             }
         }
     }
+
+    private fun answerInEu(id: ConversationId, usageContext: TokenUsageContext, taskResultNote: String): String =
+        euAssistants.secretary.chat(
+            id.memoryId,
+            taskResultNote,
+            UUID.randomUUID().toString(),
+            dateTime(phoneCalendar = null),
+            recap = "",
+            SecretaryInvocationContext.from(usageContext),
+        )
+
+    private fun streamFromEu(
+        id: ConversationId,
+        usageContext: TokenUsageContext,
+        taskResultNote: String,
+        turn: ReplyListener,
+    ) {
+        try {
+            euAssistants.secretary.chatStream(
+                id.memoryId,
+                taskResultNote,
+                UUID.randomUUID().toString(),
+                dateTime(phoneCalendar = null),
+                recap = "",
+                SecretaryInvocationContext.from(usageContext),
+            ).sendTo(turn)
+        } catch (e: Exception) {
+            // Vi er i modellens egen feilhåndtering, så ingen andre avslutter turen hvis starten feiler.
+            turn.onError(e)
+        }
+    }
+
+    private fun taskResultCheck(id: ConversationId) = TaskResultCheck { privacyRouter.route(id, it) }
 
     private fun conversationId(usageContext: TokenUsageContext) =
         ConversationId(usageContext.userId, Assistant.ABU_HINT)

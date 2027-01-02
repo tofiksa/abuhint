@@ -1,6 +1,6 @@
 package no.josefus.abuhint.secretary
 
-import no.josefus.abuhint.conversation.TASK_RESULT_MARKER
+import no.josefus.abuhint.privacy.PrivacyCheckFailedException
 import no.josefus.abuhint.service.TokenUsageContext
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
@@ -42,6 +42,9 @@ class SecretaryFollowUpService(
         val reply = try {
             // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
             askSecretary(task, event.context).ifBlank { task.fallbackFollowUpText() }
+        } catch (e: PrivacyCheckFailedException) {
+            log.warn("Could not check result of task {}; sending text without it", task.id)
+            task.outcomeText()
         } catch (e: Exception) {
             log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
             task.fallbackFollowUpText()
@@ -74,19 +77,6 @@ class SecretaryFollowUpService(
                 assistant = "SECRETARY",
                 taskId = task.id.toString(),
             ),
-            resultNote(task),
+            task.resultNote(),
         )
-
-    private fun resultNote(task: SecretaryTaskEntity): String = buildString {
-        appendLine(TASK_RESULT_MARKER)
-        appendLine("Oppgave: ${task.title}")
-        if (task.status == SecretaryTaskStatus.failed) {
-            appendLine("Status: feilet")
-            appendLine("Feil: ${task.errorMessage ?: "ukjent feil"}")
-        } else {
-            appendLine("Status: ferdig")
-            appendLine("Resultat:")
-            appendLine(task.resultSummary.orEmpty())
-        }
-    }.trim()
 }

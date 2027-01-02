@@ -2,6 +2,7 @@ package no.josefus.abuhint.conversation
 
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
+import dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils
 import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.chat.request.ChatRequest
@@ -43,7 +44,8 @@ class ScriptedModel : ChatModel {
         override fun doChat(request: ChatRequest, handler: StreamingChatResponseHandler) {
             val response = this@ScriptedModel.doChat(request)
             response.aiMessage().text()?.let(handler::onPartialResponse)
-            handler.onCompleteResponse(response)
+            // Som de ekte modellene: en feil under verktøykallet går til handleren, ikke til den som kalte.
+            InternalStreamingChatResponseHandlerUtils.onCompleteResponse(handler, response)
         }
     }
 
