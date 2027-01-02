@@ -5,6 +5,9 @@ import no.josefus.abuhint.conversation.ConversationId
 import no.josefus.abuhint.conversation.ConversationTurns
 import no.josefus.abuhint.conversation.ReplyListener
 import no.josefus.abuhint.conversation.sendTo
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyRouter
+import no.josefus.abuhint.privacy.Route
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.TechAdvisorAssistant
 import org.springframework.beans.factory.annotation.Qualifier
@@ -20,6 +23,8 @@ class ChatService(
     private val geminiTokenizer: Tokenizer,
     private val turns: ConversationTurns,
     private val memoryStore: ConcretePineconeChatMemoryStore,
+    private val privacyRouter: PrivacyRouter,
+    private val euAssistants: EuAssistants,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(ChatService::class.java)
@@ -47,73 +52,98 @@ class ChatService(
         throw lastException!!
     }
 
-    fun processGeminiChat(userMessage: String, usageContext: TokenUsageContext): String {
-        val id = conversationId(usageContext)
-        return turns.run(id) { postProcessReply(askAssistant(id, userMessage, usageContext)) }
-    }
+    /** Modellvalget følger hele turen, slik at et nytt forsøk ikke sender teksten til en annen modell. */
+    private class Turn(
+        val id: ConversationId,
+        val userMessage: String,
+        val usageContext: TokenUsageContext,
+        val route: Route,
+    )
+
+    fun processGeminiChat(userMessage: String, usageContext: TokenUsageContext): String =
+        turns.run(conversationId(usageContext)) {
+            postProcessReply(askAssistant(checkedTurn(userMessage, usageContext)))
+        }
 
     fun processGeminiChatStream(userMessage: String, usageContext: TokenUsageContext, listener: ReplyListener) {
-        val id = conversationId(usageContext)
-        turns.stream(id, listener) { turn ->
+        turns.stream(conversationId(usageContext), listener) { turnListener ->
+            val turn = checkedTurn(userMessage, usageContext)
             withTokenUsageContext(usageContext) {
-                geminiAssistant
-                    .chatStream(id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap(id, userMessage))
-                    .sendTo(StreamWithFallback(id, userMessage, usageContext, turn))
+                assistant(turn)
+                    .chatStream(turn.id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap(turn))
+                    .sendTo(StreamWithFallback(turn, turnListener))
             }
         }
     }
 
     /** Svarer uten strømming når strømmen feiler før brukeren har fått noe tekst. */
     private inner class StreamWithFallback(
-        private val id: ConversationId,
-        private val userMessage: String,
-        private val usageContext: TokenUsageContext,
-        private val turn: ReplyListener,
+        private val turn: Turn,
+        private val listener: ReplyListener,
     ) : ReplyListener {
 
         private var hasOutput = false
 
         override fun onToken(token: String) {
             hasOutput = true
-            turn.onToken(token)
+            listener.onToken(token)
         }
 
         override fun onComplete(reply: String) {
-            memoryStore.rememberTurn(id.memoryId, userMessage, reply)
-            turn.onComplete(reply)
+            remember(turn, reply)
+            listener.onComplete(reply)
         }
 
         override fun onError(error: Throwable) {
-            log.error("Strømmingen feilet for ${usageContext.chatId}: ${error.message}", error)
-            if (!hasOutput) turn.onToken(fallbackReply(error))
-            turn.onComplete("")
+            log.error("Strømmingen feilet for ${turn.usageContext.chatId}: ${error.message}", error)
+            if (!hasOutput) listener.onToken(fallbackReply(error))
+            listener.onComplete("")
         }
 
         private fun fallbackReply(error: Throwable): String =
             try {
-                postProcessReply(askAssistant(id, userMessage, usageContext))
+                postProcessReply(askAssistant(turn))
             } catch (e: Exception) {
-                log.error("Reservesvaret feilet for ${usageContext.chatId}: ${e.message}", e)
+                log.error("Reservesvaret feilet for ${turn.usageContext.chatId}: ${e.message}", e)
                 userFacingStreamError(error)
             }
     }
 
-    private fun askAssistant(id: ConversationId, userMessage: String, usageContext: TokenUsageContext): String {
-        val recap = recap(id, userMessage)
-        val reply = withTokenUsageContext(usageContext) {
+    private fun askAssistant(turn: Turn): String {
+        val recap = recap(turn)
+        val reply = withTokenUsageContext(turn.usageContext) {
             retryLlmCall {
-                geminiAssistant.chat(id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap)
+                assistant(turn).chat(turn.id.memoryId, turn.userMessage, UUID.randomUUID().toString(), now(), recap)
             }
         }
-        memoryStore.rememberTurn(id.memoryId, userMessage, reply)
+        remember(turn, reply)
         return reply
     }
 
     private fun conversationId(usageContext: TokenUsageContext) =
         ConversationId(usageContext.userId, Assistant.ABDIKVERRULANT)
 
-    private fun recap(id: ConversationId, userMessage: String): String =
-        memoryContextService.recap(id.memoryId, userMessage, geminiTokenizer)
+    private fun checkedTurn(userMessage: String, usageContext: TokenUsageContext): Turn {
+        val id = conversationId(usageContext)
+        return Turn(id, userMessage, usageContext, privacyRouter.route(id, userMessage))
+    }
+
+    private fun assistant(turn: Turn): TechAdvisorAssistant =
+        when (turn.route) {
+            Route.ORDINARY -> geminiAssistant
+            Route.EU -> euAssistants.techAdvisor
+        }
+
+    // Minnesøket sender meldingen til OpenAI for embedding, så det gjelder bare godkjente turer.
+    private fun recap(turn: Turn): String =
+        when (turn.route) {
+            Route.ORDINARY -> memoryContextService.recap(turn.id.memoryId, turn.userMessage, geminiTokenizer)
+            Route.EU -> ""
+        }
+
+    private fun remember(turn: Turn, reply: String) {
+        if (turn.route == Route.ORDINARY) memoryStore.rememberTurn(turn.id.memoryId, turn.userMessage, reply)
+    }
 
     private fun now(): String = LocalDateTime.now().toString()
 

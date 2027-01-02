@@ -10,6 +10,8 @@ import no.josefus.abuhint.conversation.ConversationTurns
 import no.josefus.abuhint.conversation.InMemoryConversationLog
 import no.josefus.abuhint.conversation.RecordingListener
 import no.josefus.abuhint.conversation.ScriptedModel
+import no.josefus.abuhint.privacy.PrivacyCheckFailedException
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.MemoryContextService
@@ -40,8 +42,9 @@ class SecretaryChatServiceTest {
         .streamingChatModel(model.streaming)
         .chatMemoryProvider { ConversationMemory(ConversationId.fromMemoryId(it as String)!!, conversationLog) }
         .build()
-    private val service =
-        SecretaryChatService(assistant, memoryContext, SimpleTokenizer(), ConversationTurns(), pinecone)
+    private val service = service(ScriptedPrivacy(conversationLog, enabled = false))
+    private val privacy = ScriptedPrivacy(conversationLog, enabled = true)
+    private val checkedService = service(privacy)
 
     private val alice = ConversationId("alice", Assistant.ABU_HINT)
     private val usageContext = TokenUsageContext("alice", "chat", "ABU_HINT", "web")
@@ -100,4 +103,56 @@ class SecretaryChatServiceTest {
 
         assertNull(TokenUsageContextHolder.get())
     }
+
+    @Test
+    fun `for personlig melding får svar fra EU uten minnesøk, Pinecone eller vanlig modell`() {
+        privacy.classifier.replies += AiMessage.from("PRIVAT")
+        privacy.euModel.replies += AiMessage.from("Ta en rolig prat.")
+
+        assertEquals("Ta en rolig prat.", checkedService.chat(usageContext, "Kari er sykmeldt", null))
+
+        assertTrue(model.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `samtalen fortsetter i EU uten ny sjekk etter en for personlig melding`() {
+        privacy.classifier.replies += AiMessage.from("PRIVAT")
+        privacy.euModel.replies += listOf(AiMessage.from("Ta en rolig prat."), AiMessage.from("Bare hyggelig."))
+        val listener = RecordingListener()
+
+        checkedService.chat(usageContext, "Kari er sykmeldt", null)
+        checkedService.chatStream(usageContext, "Takk!", null, listener)
+
+        assertEquals(listOf("Bare hyggelig."), listener.replies)
+        assertEquals(1, privacy.classifier.requests.size)
+        assertTrue(privacy.euModel.requests.last().toString().contains("Kari er sykmeldt"))
+        assertTrue(model.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `strømmen stopper uten tekst når sjekken feiler, og meldingen kan sendes på nytt`() {
+        privacy.classifier.failure = RuntimeException("Nede")
+        val listener = RecordingListener()
+
+        checkedService.chatStream(usageContext, "Kari er sykmeldt", null, listener)
+
+        assertTrue(listener.errors.single() is PrivacyCheckFailedException)
+        assertTrue(listener.tokens.isEmpty())
+        assertTrue(conversationLog.recentMessages(alice).isEmpty())
+        assertTrue(model.requests.isEmpty() && privacy.euModel.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    private fun service(privacy: ScriptedPrivacy) =
+        SecretaryChatService(
+            assistant,
+            memoryContext,
+            SimpleTokenizer(),
+            ConversationTurns(),
+            pinecone,
+            privacy.router,
+            privacy.euAssistants,
+        )
 }

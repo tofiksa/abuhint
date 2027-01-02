@@ -5,6 +5,9 @@ import no.josefus.abuhint.conversation.ConversationId
 import no.josefus.abuhint.conversation.ConversationTurns
 import no.josefus.abuhint.conversation.ReplyListener
 import no.josefus.abuhint.conversation.sendTo
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyRouter
+import no.josefus.abuhint.privacy.Route
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.SecretaryAssistant
 import no.josefus.abuhint.service.MemoryContextService
@@ -24,22 +27,25 @@ class SecretaryChatService(
     private val openAiTokenizer: Tokenizer,
     private val turns: ConversationTurns,
     private val memoryStore: ConcretePineconeChatMemoryStore,
+    private val privacyRouter: PrivacyRouter,
+    private val euAssistants: EuAssistants,
 ) {
 
     fun chat(usageContext: TokenUsageContext, message: String, phoneCalendar: PhoneCalendarTurn?): String {
         val id = conversationId(usageContext)
         return turns.run(id) {
+            val route = privacyRouter.route(id, message)
             val reply = withTokenUsageContext(usageContext) {
-                secretaryAssistant.chat(
+                assistant(route).chat(
                     id.memoryId,
                     message,
                     UUID.randomUUID().toString(),
                     dateTime(phoneCalendar),
-                    recap(id, message),
+                    recap(route, id, message),
                     SecretaryInvocationContext.from(usageContext, phoneCalendar),
                 )
             }
-            memoryStore.rememberTurn(id.memoryId, message, reply)
+            remember(route, id, message, reply)
             reply
         }
     }
@@ -69,17 +75,18 @@ class SecretaryChatService(
     ) {
         val id = conversationId(usageContext)
         turns.stream(id, listener) { turn ->
+            val route = privacyRouter.route(id, message)
             withTokenUsageContext(usageContext) {
-                secretaryAssistant.chatStream(
+                assistant(route).chatStream(
                     id.memoryId,
                     message,
                     UUID.randomUUID().toString(),
                     dateTime(phoneCalendar),
-                    recap(id, message),
+                    recap(route, id, message),
                     SecretaryInvocationContext.from(usageContext, phoneCalendar),
                 ).sendTo(object : ReplyListener by turn {
                     override fun onComplete(reply: String) {
-                        memoryStore.rememberTurn(id.memoryId, message, reply)
+                        remember(route, id, message, reply)
                         turn.onComplete(reply)
                     }
                 })
@@ -90,8 +97,22 @@ class SecretaryChatService(
     private fun conversationId(usageContext: TokenUsageContext) =
         ConversationId(usageContext.userId, Assistant.ABU_HINT)
 
-    private fun recap(id: ConversationId, message: String): String =
-        memoryContextService.recap(id.memoryId, message, openAiTokenizer)
+    private fun assistant(route: Route): SecretaryAssistant =
+        when (route) {
+            Route.ORDINARY -> secretaryAssistant
+            Route.EU -> euAssistants.secretary
+        }
+
+    // Minnesøket sender meldingen til OpenAI for embedding, så det gjelder bare godkjente turer.
+    private fun recap(route: Route, id: ConversationId, message: String): String =
+        when (route) {
+            Route.ORDINARY -> memoryContextService.recap(id.memoryId, message, openAiTokenizer)
+            Route.EU -> ""
+        }
+
+    private fun remember(route: Route, id: ConversationId, message: String, reply: String) {
+        if (route == Route.ORDINARY) memoryStore.rememberTurn(id.memoryId, message, reply)
+    }
 
     // Klientens klokke når den er kjent, slik at «i morgen» blir riktig dag for brukeren.
     private fun dateTime(phoneCalendar: PhoneCalendarTurn?): String =

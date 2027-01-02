@@ -7,6 +7,10 @@ abuhint:
       sync-wait-ms: ${SECRETARY_SYNC_WAIT_MS:8000}
       worker-timeout-ms: ${SECRETARY_WORKER_TIMEOUT_MS:180000}
       max-concurrent: ${SECRETARY_MAX_CONCURRENT:8}
+  # Skal være av i produksjon til Android, iOS og web kan tømme samtaler på serveren (#63).
+  privacy:
+    enabled: ${PRIVACY_CHECK_ENABLED:false}
+    api-key: ${AI_SLIPLANE_API_KEY:${AI_SLIPLANE_ABUHINT_DEV:}}
 
 spring:
   jwt:

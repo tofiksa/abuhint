@@ -14,6 +14,8 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler
 import dev.langchain4j.service.AiServices
 import dev.langchain4j.service.tool.DefaultToolExecutor
 import no.josefus.abuhint.conversation.ConversationTurns
+import no.josefus.abuhint.conversation.InMemoryConversationLog
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.agent.AgentRegistry
 import no.josefus.abuhint.controller.SecretaryController
 import no.josefus.abuhint.repository.SecretaryAssistant
@@ -278,8 +280,17 @@ class SecretaryStreamingContextTest {
 
     private fun secretaryController(assistant: SecretaryAssistant): SecretaryController {
         val memoryContext = mock<MemoryContextService> { on { recap(any(), any(), any(), any()) } doReturn "" }
+        val privacy = ScriptedPrivacy(InMemoryConversationLog(), enabled = false)
         return SecretaryController(
-            SecretaryChatService(assistant, memoryContext, SimpleTokenizer(), ConversationTurns(), mock()),
+            SecretaryChatService(
+                assistant,
+                memoryContext,
+                SimpleTokenizer(),
+                ConversationTurns(),
+                mock(),
+                privacy.router,
+                privacy.euAssistants,
+            ),
         )
     }
 }
