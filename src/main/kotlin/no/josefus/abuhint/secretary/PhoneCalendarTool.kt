@@ -47,8 +47,10 @@ class PhoneCalendarTool {
                 )
             }
             PhoneCalendarAccess.Unavailable -> unavailable()
-            is PhoneCalendarAccess.Shared ->
+            is PhoneCalendarAccess.Shared -> {
+                turn.onCalendarUsed()
                 agenda(access, turn.zone, requireTime(from, turn.zone), requireTime(to, turn.zone))
+            }
         }
     }
 
@@ -71,6 +73,7 @@ class PhoneCalendarTool {
         require(title.isNotBlank()) { "Avtalen må ha en tittel." }
         val (proposedStart, proposedEnd) =
             if (allDay) allDayTimes(start, end) else timedTimes(start, end, turn.zone)
+        turn.onCalendarUsed()
         turn.attach(
             EventProposal(
                 title = title.trim().take(MAX_TEXT_LENGTH),

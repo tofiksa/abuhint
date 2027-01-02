@@ -40,5 +40,5 @@ Vurderingen av om en tur er for personlig til å svares av modeller utenfor EU. 
 _Unngå_: filter, moderering
 
 **EU-lås**:
-Markeringen på en samtale som har hatt en for personlig tur. Modeller i EU svarer til brukeren tømmer samtalen.
+Markeringen på en samtale som har hatt en for personlig tur, eller der sekretæren har brukt telefonkalenderen. Modeller i EU svarer til brukeren tømmer samtalen.
 _Unngå_: sperre, sensitiv modus

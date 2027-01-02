@@ -36,6 +36,7 @@ class SecretaryChatService(
         return turns.run(id) {
             val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
             val check = taskResultCheck(id)
+            if (route == Route.EU) lockWhenCalendarIsUsed(id, phoneCalendar)
             val reply = withTokenUsageContext(usageContext) {
                 try {
                     assistant(route, phoneCalendar).chat(
@@ -90,6 +91,7 @@ class SecretaryChatService(
         turns.stream(id, listener) { turn ->
             val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
             val check = taskResultCheck(id)
+            if (route == Route.EU) lockWhenCalendarIsUsed(id, phoneCalendar)
             withTokenUsageContext(usageContext) {
                 assistant(route, phoneCalendar).chatStream(
                     id.memoryId,
@@ -148,6 +150,11 @@ class SecretaryChatService(
     }
 
     private fun taskResultCheck(id: ConversationId) = TaskResultCheck { privacyRouter.route(id, it) }
+
+    // Avtalene blir liggende i historikken. Uten lås kunne en senere tur sendt dem til de vanlige modellene.
+    private fun lockWhenCalendarIsUsed(id: ConversationId, phoneCalendar: PhoneCalendarTurn?) {
+        phoneCalendar?.onCalendarUsed = { privacyRouter.lockToEu(id) }
+    }
 
     private fun conversationId(usageContext: TokenUsageContext) =
         ConversationId(usageContext.userId, Assistant.ABU_HINT)

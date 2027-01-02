@@ -17,7 +17,7 @@ class PrivacyRouter(
 ) {
     private val log = LoggerFactory.getLogger(PrivacyRouter::class.java)
 
-    /** Med [calendarShared] går turen alltid til EU uten sjekk. Det låser ikke samtalen. */
+    /** Med [calendarShared] går turen alltid til EU uten sjekk. [lockToEu] låser når kalenderen er brukt. */
     fun route(id: ConversationId, message: String, calendarShared: Boolean = false): Route {
         val route = when {
             !properties.enabled -> Route.ORDINARY
@@ -31,4 +31,6 @@ class PrivacyRouter(
         log.info("Modellvalg for {}: {}", id.assistant, route)
         return route
     }
+
+    fun lockToEu(id: ConversationId) = conversationLog.lockToEu(id)
 }

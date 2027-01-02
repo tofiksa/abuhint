@@ -47,7 +47,7 @@ class SecretaryChatServiceTest {
         .chatModel(model)
         .streamingChatModel(model.streaming)
         .chatMemoryProvider { ConversationMemory(ConversationId.fromMemoryId(it as String)!!, conversationLog) }
-        .tools(SecretaryTaskTool(taskService))
+        .tools(SecretaryTaskTool(taskService), PhoneCalendarTool())
         .toolExecutionErrorHandler(StopTurnOnPrivacyError)
         .build()
     private val service = service(ScriptedPrivacy(conversationLog, enabled = false))
@@ -194,6 +194,49 @@ class SecretaryChatServiceTest {
         assertEquals(listOf("Du har tannlege."), listener.replies)
         assertTrue(privacy.euModel.requests.isEmpty())
         verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `samtalen blir i EU uten ny sjekk etter at kalenderen er lest`() {
+        privacy.calendarModel.replies += callTool("readPhoneCalendar", READ_JANUARY)
+        privacy.calendarModel.replies += AiMessage.from("Du har ingen avtaler.")
+        privacy.euModel.replies += AiMessage.from("Nei, ingenting.")
+
+        checkedService.chat(usageContext, "Hva skjer i januar?", calendar("on"))
+
+        assertEquals("Nei, ingenting.", checkedService.chat(usageContext, "Helt sikkert?", null))
+        assertTrue(privacy.classifier.requests.isEmpty() && model.requests.isEmpty())
+    }
+
+    @Test
+    fun `strømmet tur låser samtalen til EU når en avtale er foreslått`() {
+        privacy.calendarModel.replies += callTool("proposePhoneCalendarEvent", PROPOSE_DENTIST)
+        privacy.calendarModel.replies += AiMessage.from("Her er et forslag.")
+        val listener = RecordingListener()
+
+        checkedService.chatStream(usageContext, "Foreslå tannlege", calendar("on"), listener)
+
+        assertEquals(listOf("Her er et forslag."), listener.replies)
+        assertTrue(conversationLog.isLockedToEu(alice))
+    }
+
+    @Test
+    fun `kalendertilgang alene låser ikke samtalen`() {
+        privacy.calendarModel.replies += AiMessage.from("Hei!")
+
+        checkedService.chat(usageContext, "hei", calendar("on"))
+
+        assertFalse(conversationLog.isLockedToEu(alice))
+    }
+
+    @Test
+    fun `kalenderoppslag låser ikke samtalen når sjekken er av`() {
+        model.replies += callTool("readPhoneCalendar", READ_JANUARY)
+        model.replies += AiMessage.from("Du har ingen avtaler.")
+
+        assertEquals("Du har ingen avtaler.", service.chat(usageContext, "Hva skjer?", calendar("on")))
+
+        assertFalse(conversationLog.isLockedToEu(alice))
     }
 
     @Test
@@ -364,12 +407,17 @@ class SecretaryChatServiceTest {
         )
     }
 
-    private fun callGetTask(text: String? = null): AiMessage {
-        val call = ToolExecutionRequest.builder()
-            .id("1")
-            .name("getSecretaryTask")
-            .arguments("""{"taskId":"$taskId"}""")
-            .build()
+    private fun callGetTask(text: String? = null): AiMessage =
+        callTool("getSecretaryTask", """{"taskId":"$taskId"}""", text)
+
+    private fun callTool(name: String, arguments: String, text: String? = null): AiMessage {
+        val call = ToolExecutionRequest.builder().id("1").name(name).arguments(arguments).build()
         return AiMessage.builder().text(text).toolExecutionRequests(listOf(call)).build()
+    }
+
+    private companion object {
+        const val READ_JANUARY = """{"from":"2027-01-05T00:00:00","to":"2027-01-06T00:00:00"}"""
+        const val PROPOSE_DENTIST =
+            """{"title":"Tannlege","start":"2027-01-05T10:00:00","end":"2027-01-05T11:00:00","allDay":false}"""
     }
 }

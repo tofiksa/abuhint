@@ -104,6 +104,7 @@ Med `PRIVACY_CHECK_ENABLED=true` sjekkes hver melding før Abu-Hint eller Abdikv
 
 - «For personlig» betyr personopplysninger om en bestemt person i private forhold. Vanlige coachspørsmål går gjennom.
 - Feiler sjekken, eller bruker den mer enn 10 sekunder, stopper meldingen med en feil. Den sendes aldri videre til OpenAI eller Gemini.
+- Samtalen med sekretæren låses til EU når kalenderen er lest eller en avtale er foreslått. Kalendertilgang alene låser ikke.
 - En låst samtale er låst til brukeren tømmer den. Utlogging endrer ingenting.
 - Bare godkjente meldinger og svarene på dem lagres i Pinecone.
 
@@ -151,7 +152,7 @@ Meldingene ligger i databasen til de slettes. Bruk derfor en varig database i pr
 - Sekretæren leser avtalene med verktøyet `readPhoneCalendar` og foreslår nye med `proposePhoneCalendarEvent`. Serveren skriver aldri til kalenderen – brukeren lagrer forslaget selv i appen.
 - Avtalelista skrives aldri til applikasjonsloggen, og lista slik den kom fra telefonen lagres ikke. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
 - Avtalene sekretæren leser med verktøyet, lagres i samtaleloggen i databasen sammen med spørsmålet og svaret. De slettes når brukeren tømmer samtalen, og er med som historikk i senere meldinger.
-- Når personvernsjekken er på, svarer en EU-modell, og ingenting fra kalendersvaret lagres i langtidsminnet. Når den er av, lagres svarteksten der som i andre samtaler.
+- Når personvernsjekken er på, svarer en EU-modell, samtalen låses til EU når kalenderen er brukt, og ingenting fra kalendersvaret lagres i langtidsminnet. Når den er av, lagres svarteksten der som i andre samtaler.
 
 Svaret kan ha vedlegg, men bare når forespørselen hadde `phoneCalendar`:
 

@@ -25,6 +25,9 @@ internal const val MAX_TEXT_LENGTH = 500
 class PhoneCalendarTurn(val zone: ZoneId, val access: PhoneCalendarAccess, val turnedOn: Boolean) {
     private val collected = CopyOnWriteArrayList<ChatAttachment>()
 
+    /** Kalles før verktøyene svarer med kalenderinnhold. Feiler den, får modellen ikke innholdet. */
+    var onCalendarUsed: () -> Unit = {}
+
     val attachments: List<ChatAttachment> get() = collected.toList()
 
     // addIfAbsent – flere kalenderoppslag i samme svar skal gi én snarvei til innstillingene.
