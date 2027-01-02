@@ -11,6 +11,7 @@ abuhint:
   privacy:
     enabled: ${PRIVACY_CHECK_ENABLED:false}
     api-key: ${AI_SLIPLANE_API_KEY:${AI_SLIPLANE_ABUHINT_DEV:}}
+    calendar-api-key: ${AI_SLIPLANE_ABUHINT_CALENDAR:${AI_SLIPLANE_ABUHINT_DEV:}}
 
 spring:
   jwt:

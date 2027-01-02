@@ -34,9 +34,9 @@ class SecretaryChatService(
     fun chat(usageContext: TokenUsageContext, message: String, phoneCalendar: PhoneCalendarTurn?): String {
         val id = conversationId(usageContext)
         return turns.run(id) {
-            val route = privacyRouter.route(id, message)
+            val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
             val reply = withTokenUsageContext(usageContext) {
-                assistant(route).chat(
+                assistant(route, phoneCalendar).chat(
                     id.memoryId,
                     message,
                     UUID.randomUUID().toString(),
@@ -75,9 +75,9 @@ class SecretaryChatService(
     ) {
         val id = conversationId(usageContext)
         turns.stream(id, listener) { turn ->
-            val route = privacyRouter.route(id, message)
+            val route = privacyRouter.route(id, message, calendarShared(phoneCalendar))
             withTokenUsageContext(usageContext) {
-                assistant(route).chatStream(
+                assistant(route, phoneCalendar).chatStream(
                     id.memoryId,
                     message,
                     UUID.randomUUID().toString(),
@@ -97,11 +97,16 @@ class SecretaryChatService(
     private fun conversationId(usageContext: TokenUsageContext) =
         ConversationId(usageContext.userId, Assistant.ABU_HINT)
 
-    private fun assistant(route: Route): SecretaryAssistant =
-        when (route) {
-            Route.ORDINARY -> secretaryAssistant
-            Route.EU -> euAssistants.secretary
+    private fun assistant(route: Route, phoneCalendar: PhoneCalendarTurn?): SecretaryAssistant =
+        when {
+            route == Route.ORDINARY -> secretaryAssistant
+            calendarShared(phoneCalendar) -> euAssistants.secretaryWithCalendar
+            else -> euAssistants.secretary
         }
+
+    // Gjelder også en tom kalender. Uten gyldig tidsrom er avtalene forkastet, og da er det ingenting å skjerme.
+    private fun calendarShared(phoneCalendar: PhoneCalendarTurn?): Boolean =
+        phoneCalendar?.access is PhoneCalendarAccess.Shared
 
     // Minnesøket sender meldingen til OpenAI for embedding, så det gjelder bare godkjente turer.
     private fun recap(route: Route, id: ConversationId, message: String): String =

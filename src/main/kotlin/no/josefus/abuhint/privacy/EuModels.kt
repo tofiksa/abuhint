@@ -15,6 +15,8 @@ class EuModels(
     val classifier: ChatModel,
     val chat: ChatModel,
     val streamingChat: StreamingChatModel,
+    val calendar: ChatModel,
+    val streamingCalendar: StreamingChatModel,
 )
 
 /** Sliplane snakker samme API som OpenAI. Regionen EU settes på nøkkelen i Sliplane, ikke her. */
@@ -24,30 +26,40 @@ class EuModelConfiguration(private val properties: PrivacyProperties) {
 
     @Bean
     fun euModels(): EuModels {
-        require(!properties.enabled || properties.apiKey.isNotBlank()) {
-            "Personvernsjekken er på, men AI_SLIPLANE_API_KEY mangler"
+        if (properties.enabled) {
+            require(properties.apiKey.isNotBlank()) { "Personvernsjekken er på, men AI_SLIPLANE_API_KEY mangler" }
+            require(properties.calendarApiKey.isNotBlank()) {
+                "Personvernsjekken er på, men AI_SLIPLANE_ABUHINT_CALENDAR mangler"
+            }
         }
-        return EuModels(
-            // Ingen nye forsøk: hele sjekken skal være ferdig innen fristen.
-            classifier = chatModel(properties.checkModel, properties.checkTimeout, maxRetries = 0),
-            chat = chatModel(properties.chatModel, properties.chatTimeout, maxRetries = 2),
-            streamingChat = OpenAiStreamingChatModel.builder()
-                .baseUrl(properties.baseUrl)
-                .apiKey(properties.apiKey)
-                .modelName(properties.chatModel)
-                .timeout(properties.chatTimeout)
-                .httpClientBuilder(SpringRestClientBuilderFactory().create())
-                .build(),
-        )
+        return with(properties) {
+            EuModels(
+                // Ingen nye forsøk: hele sjekken skal være ferdig innen fristen.
+                classifier = model(apiKey, checkModel, checkTimeout, maxRetries = 0),
+                chat = model(apiKey, chatModel, chatTimeout, maxRetries = 2),
+                streamingChat = streamingModel(apiKey, chatModel),
+                calendar = model(calendarApiKey, calendarModel, chatTimeout, maxRetries = 2),
+                streamingCalendar = streamingModel(calendarApiKey, calendarModel),
+            )
+        }
     }
 
-    private fun chatModel(modelName: String, timeout: Duration, maxRetries: Int): ChatModel =
+    private fun model(apiKey: String, modelName: String, timeout: Duration, maxRetries: Int): ChatModel =
         OpenAiChatModel.builder()
             .baseUrl(properties.baseUrl)
-            .apiKey(properties.apiKey)
+            .apiKey(apiKey)
             .modelName(modelName)
             .timeout(timeout)
             .maxRetries(maxRetries)
+            .httpClientBuilder(SpringRestClientBuilderFactory().create())
+            .build()
+
+    private fun streamingModel(apiKey: String, modelName: String): StreamingChatModel =
+        OpenAiStreamingChatModel.builder()
+            .baseUrl(properties.baseUrl)
+            .apiKey(apiKey)
+            .modelName(modelName)
+            .timeout(properties.chatTimeout)
             .httpClientBuilder(SpringRestClientBuilderFactory().create())
             .build()
 }

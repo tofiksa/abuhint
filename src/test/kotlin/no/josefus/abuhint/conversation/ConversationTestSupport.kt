@@ -36,6 +36,7 @@ class InMemoryConversationLog : ConversationLog(
 class ScriptedModel : ChatModel {
     val replies = ArrayDeque<AiMessage>()
     val requests = mutableListOf<List<ChatMessage>>()
+    val offeredTools = mutableListOf<Set<String>>()
     var failure: RuntimeException? = null
 
     val streaming = object : StreamingChatModel {
@@ -48,6 +49,7 @@ class ScriptedModel : ChatModel {
 
     override fun doChat(request: ChatRequest): ChatResponse {
         requests += request.messages().toList()
+        offeredTools += request.toolSpecifications().orEmpty().map { it.name() }.toSet()
         failure?.let { throw it }
         return ChatResponse.builder().aiMessage(replies.removeFirst()).build()
     }

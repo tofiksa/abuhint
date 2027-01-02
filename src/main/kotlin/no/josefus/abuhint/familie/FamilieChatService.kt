@@ -1,5 +1,7 @@
 package no.josefus.abuhint.familie
 
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyProperties
 import no.josefus.abuhint.conversation.Assistant
 import no.josefus.abuhint.conversation.ConversationId
 import no.josefus.abuhint.conversation.ConversationTurns
@@ -19,10 +21,14 @@ import java.time.format.DateTimeFormatter
  */
 @Service
 class FamilieChatService(
-    private val assistant: FamilieplanleggernAssistant,
+    openAiAssistant: FamilieplanleggernAssistant,
+    euAssistants: EuAssistants,
+    privacyProperties: PrivacyProperties,
     private val turns: ConversationTurns,
     private val properties: FamilieplanleggernProperties,
 ) {
+    // Alt her handler om kalenderen, så innholdet trenger ingen sjekk før det går til EU.
+    private val assistant = if (privacyProperties.enabled) euAssistants.familieplanleggern else openAiAssistant
 
     private val log = LoggerFactory.getLogger(FamilieChatService::class.java)
 

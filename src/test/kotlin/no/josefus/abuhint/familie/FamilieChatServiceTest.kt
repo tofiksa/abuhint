@@ -1,13 +1,21 @@
 package no.josefus.abuhint.familie
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest
+import dev.langchain4j.data.message.AiMessage
 import no.josefus.abuhint.conversation.ConversationTurns
+import no.josefus.abuhint.conversation.InMemoryConversationLog
+import no.josefus.abuhint.conversation.RecordingListener
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class FamilieChatServiceTest {
@@ -21,7 +29,7 @@ class FamilieChatServiceTest {
         tokenEncryptionKeyBase64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     )
 
-    private val service = FamilieChatService(assistant, ConversationTurns(), props)
+    private val service = service(ScriptedPrivacy(InMemoryConversationLog(), enabled = false))
 
     @Test
     fun `buildDateTimeContext prefers client timezone and sentAt`() {
@@ -51,4 +59,50 @@ class FamilieChatServiceTest {
         val ctx = service.buildDateTimeContext(null)
         assertTrue(ctx.contains("Europe/Oslo"), "expected default zone in: $ctx")
     }
+
+    @Test
+    fun `kalendermodellen i EU svarer og kan bruke Google-verktøyene når sjekken er på`() {
+        val calendarClient = mock<GoogleCalendarClient>()
+        whenever(calendarClient.listCalendars("alice")).thenReturn(emptyList())
+        val privacy = euPrivacy(calendarClient)
+        privacy.calendarModel.replies += listOf(
+            AiMessage.from(ToolExecutionRequest.builder().id("1").name("listCalendars").arguments("{}").build()),
+            AiMessage.from("Du har ingen kalendere."),
+        )
+
+        val reply = service(privacy).processChat(alice, "Hvilke kalendere har jeg?", null)
+
+        assertEquals("Du har ingen kalendere.", reply)
+        verify(calendarClient).listCalendars("alice")
+        verifyNoInteractions(assistant)
+        assertTrue(privacy.classifier.requests.isEmpty())
+    }
+
+    @Test
+    fun `svaret fra kalendermodellen strømmes`() {
+        val privacy = euPrivacy(mock())
+        privacy.calendarModel.replies += AiMessage.from("Hei!")
+        val listener = RecordingListener()
+
+        service(privacy).processChatStream(alice, "hei", null, listener)
+
+        assertEquals(listOf("Hei!"), listener.replies)
+        verifyNoInteractions(assistant)
+    }
+
+    private val alice = TokenUsageContext("alice", "chat-1", "FAMILIE", "web")
+
+    private fun euPrivacy(calendarClient: GoogleCalendarClient) = ScriptedPrivacy(
+        InMemoryConversationLog(),
+        enabled = true,
+        googleCalendarTool = FamilieplanleggernTool(
+            calendarClient,
+            mock { on { load("alice") } doReturn mock<GoogleCredentials>() },
+            InMemoryProposalStore(),
+            props,
+        ),
+    )
+
+    private fun service(privacy: ScriptedPrivacy) =
+        FamilieChatService(assistant, privacy.euAssistants, privacy.properties, ConversationTurns(), props)
 }

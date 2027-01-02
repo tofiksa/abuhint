@@ -5,7 +5,7 @@ import no.josefus.abuhint.conversation.ConversationLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 
-/** ORDINARY er OpenAI eller Gemini med alle verktøy og Pinecone. EU har ingen av delene. */
+/** ORDINARY er OpenAI eller Gemini med alle verktøy og Pinecone. EU har ikke Pinecone, og høyst kalenderverktøy. */
 enum class Route { ORDINARY, EU }
 
 /** Velger modell for en tur før teksten sendes til noen andre enn sjekken. */
@@ -17,10 +17,11 @@ class PrivacyRouter(
 ) {
     private val log = LoggerFactory.getLogger(PrivacyRouter::class.java)
 
-    fun route(id: ConversationId, message: String): Route {
+    /** Med [calendarShared] går turen alltid til EU uten sjekk. Det låser ikke samtalen. */
+    fun route(id: ConversationId, message: String, calendarShared: Boolean = false): Route {
         val route = when {
             !properties.enabled -> Route.ORDINARY
-            conversationLog.isLockedToEu(id) -> Route.EU
+            calendarShared || conversationLog.isLockedToEu(id) -> Route.EU
             classifier.isTooPersonal(conversationLog.recentMessages(id), message) -> {
                 conversationLog.lockToEu(id)
                 Route.EU

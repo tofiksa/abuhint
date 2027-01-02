@@ -1,5 +1,6 @@
 package no.josefus.abuhint.secretary
 
+import no.josefus.abuhint.dto.PhoneCalendarRequest
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.service.AiServices
@@ -144,6 +145,56 @@ class SecretaryChatServiceTest {
         assertTrue(model.requests.isEmpty() && privacy.euModel.requests.isEmpty())
         verifyNoInteractions(memoryContext, pinecone)
     }
+
+    @Test
+    fun `tur med kalendertilgang går til kalendermodellen uten sjekk, også når lista er tom`() {
+        privacy.calendarModel.replies += AiMessage.from("Hei!")
+
+        assertEquals("Hei!", checkedService.chat(usageContext, "hei", calendar("on")))
+
+        val tools = privacy.calendarModel.offeredTools.single()
+        assertEquals(setOf("readPhoneCalendar", "proposePhoneCalendarEvent"), tools)
+        assertEquals(listOf(UserMessage.from("hei"), AiMessage.from("Hei!")), conversationLog.recentMessages(alice))
+        assertTrue(privacy.classifier.requests.isEmpty() && model.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `strømmet tur i låst samtale bruker kalendermodellen når kalenderen er med`() {
+        conversationLog.lockToEu(alice)
+        privacy.calendarModel.replies += AiMessage.from("Du har tannlege.")
+        val listener = RecordingListener()
+
+        checkedService.chatStream(usageContext, "Hva skjer?", calendar("on"), listener)
+
+        assertEquals(listOf("Du har tannlege."), listener.replies)
+        assertTrue(privacy.euModel.requests.isEmpty())
+        verifyNoInteractions(memoryContext, pinecone)
+    }
+
+    @Test
+    fun `tur uten tilgang til kalenderen går gjennom vanlig sjekk`() {
+        for (access in listOf("off", "unavailable")) {
+            privacy.classifier.replies += AiMessage.from("OK")
+            model.replies += AiMessage.from("Hei!")
+
+            checkedService.chat(usageContext, "hei, $access", calendar(access))
+        }
+
+        assertEquals(2, privacy.classifier.requests.size)
+        assertEquals(2, model.requests.size)
+        assertTrue(privacy.calendarModel.requests.isEmpty())
+    }
+
+    private fun calendar(access: String) = PhoneCalendarTurn.from(
+        PhoneCalendarRequest(
+            access = access,
+            timezone = "Europe/Oslo",
+            from = "2027-01-02T00:00:00+01:00",
+            to = "2027-02-02T00:00:00+01:00",
+            events = emptyList(),
+        ),
+    )
 
     private fun service(privacy: ScriptedPrivacy) =
         SecretaryChatService(

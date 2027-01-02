@@ -1,5 +1,7 @@
 package no.josefus.abuhint.familie
 
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyProperties
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import dev.langchain4j.service.SystemMessage
@@ -87,9 +89,14 @@ interface DeviceCalendarAssistant {
 
 @Service
 class DeviceCalendarChatService(
-    private val assistant: DeviceCalendarAssistant,
+    openAiAssistant: DeviceCalendarAssistant,
+    euAssistants: EuAssistants,
+    privacyProperties: PrivacyProperties,
     private val sessions: DeviceCalendarSessionRepository,
 ) {
+    // Alt her handler om kalenderen, så innholdet trenger ingen sjekk før det går til EU.
+    private val assistant = if (privacyProperties.enabled) euAssistants.deviceCalendar else openAiAssistant
+
     data class Session(
         var response: DeviceTurnResponse = DeviceTurnResponse(),
         val transcript: MutableList<Any> = mutableListOf(),
