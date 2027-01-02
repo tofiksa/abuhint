@@ -114,6 +114,20 @@ Uten bryteren brukes de samme modellene som før, og ingenting sendes til Slipla
 
 Slå bryteren på i produksjon først når nøklene er klare (#57), og Android, iOS og web kan tømme samtaler på serveren. Ellers kan en bruker bli sittende med en låst samtale.
 
+**Personvernsjekken må bestå evalene før bryteren slås på i produksjon**, og på nytt hver gang instruksen eller modellen endres. De kjøres lokalt mot den ekte modellen, med en Sliplane-nøkkel i `AI_SLIPLANE_ABUHINT_DEV`:
+
+```bash
+./mvnw -Dtest=PrivacyEval test
+```
+
+112 oppdiktede eksempler på norsk, engelsk, fransk og arabisk kjøres tre ganger hver. Kravene er:
+
+- ingen glipp i noen av kjøringene
+- falsk alarm på høyst 10 % av de vanlige eksemplene på hvert språk
+- høyst 1 % av alle kallene uten klart svar
+
+Før resultatet gjelder, må en språkkyndig ha lest de franske og arabiske eksemplene. Bare eieren kan senke kravene. Lim rapporten fra terminalen inn i PR-en; den lagres ikke i repoet. Viser den glipp mens bryteren er på i produksjon, skal den i stedet meldes som et privat sikkerhetsvarsel, fordi repoet er offentlig. Vanlig `./mvnw test` og CI kjører ikke evalene. Null glipp betyr ikke at sjekken er feilfri: med 60 private eksempler kan den reelle andelen likevel være opptil rundt 5 %.
+
 **Tøm Pinecone-minnet før bryteren slås på**, også når den har vært av en periode. Minne som er lagret mens sjekken var av, er ikke sjekket og kan bli sendt til de vanlige modellene.
 
 Ved utrulling må også de gamle navnerommene i Pinecone slettes én gang. Minnet ligger nå under `ASSISTANT:bruker`, for eksempel `ABU_HINT:alice`. Navnerom med bare brukernavnet, `<lengde>:<bruker>:<chatId>` eller `worker-<taskId>` blir verken lest eller slettet av serveren, heller ikke når brukeren tømmer samtalen.

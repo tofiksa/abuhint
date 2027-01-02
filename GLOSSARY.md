@@ -39,6 +39,14 @@ _Unngå_: runde, forespørsel
 Vurderingen av om en tur er for personlig til å svares av modeller utenfor EU. Uten et klart svar stopper turen.
 _Unngå_: filter, moderering
 
+**Glipp**:
+En privat tur som personvernsjekken godkjente, så den ble svart av modeller utenfor EU.
+_Unngå_: falsk negativ, lekkasje
+
+**Falsk alarm**:
+En vanlig tur som personvernsjekken vurderte som for personlig.
+_Unngå_: falsk positiv, overblokkering
+
 **EU-lås**:
 Markeringen på en samtale som har hatt en for personlig tur, eller der sekretæren har brukt telefonkalenderen. Modeller i EU svarer til brukeren tømmer samtalen.
 _Unngå_: sperre, sensitiv modus
