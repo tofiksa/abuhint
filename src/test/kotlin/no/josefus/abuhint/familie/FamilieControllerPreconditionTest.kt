@@ -18,7 +18,7 @@ class FamilieControllerPreconditionTest {
 
     private val chatService: FamilieChatService = mock()
     private val credentialStore: UserGoogleCredentialStore = mock()
-    private val controller = FamilieController(chatService, credentialStore)
+    private val controller = FamilieController(chatService, mock(), credentialStore)
 
     @BeforeEach
     fun auth() {
@@ -38,7 +38,7 @@ class FamilieControllerPreconditionTest {
         assertEquals(412, response.statusCode.value())
         val text = response.body!!.first().text
         assertTrue(text!!.contains("Google", ignoreCase = true))
-        verify(chatService, never()).processChat(any(), any(), any(), anyOrNull(), any())
+        verify(chatService, never()).processChat(any(), any(), anyOrNull())
     }
 
     @Test
@@ -46,7 +46,7 @@ class FamilieControllerPreconditionTest {
         whenever(credentialStore.load("user-42")).thenReturn(
             GoogleCredentials("user-42", "rt", "at", null, "scope", "e@x", "UTC")
         )
-        whenever(chatService.processChat(any(), any(), any(), anyOrNull(), any())).thenReturn("Klart!")
+        whenever(chatService.processChat(any(), any(), anyOrNull())).thenReturn("Klart!")
 
         val response = controller.sendMessage(
             chatId = "chat-1",
@@ -57,16 +57,14 @@ class FamilieControllerPreconditionTest {
         assertEquals(200, response.statusCode.value())
         assertEquals("Klart!", response.body!!.first().text)
         verify(chatService).processChat(
-            "chat-1",
-            "hei",
-            "user-42",
-            null,
             TokenUsageContext(
                 userId = "user-42",
                 chatId = "chat-1",
                 assistant = "FAMILIE",
                 clientPlatform = "ios",
             ),
+            "hei",
+            null,
         )
     }
 }

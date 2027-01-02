@@ -1,15 +1,12 @@
 package no.josefus.abuhint.secretary
 
-import no.josefus.abuhint.service.ChatIdContextHolder
+import no.josefus.abuhint.privacy.PrivacyCheckFailedException
 import no.josefus.abuhint.service.TokenUsageContext
-import no.josefus.abuhint.service.TokenUsageContextHolder
-import no.josefus.abuhint.service.chatMemoryKey
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -44,15 +41,21 @@ class SecretaryFollowUpService(
 
         val reply = try {
             // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
-            askSecretary(task, event.context).ifBlank { task.fallbackFollowUpText() }
+            (askSecretary(task, event.context) ?: return).ifBlank { task.fallbackFollowUpText() }
+        } catch (e: PrivacyCheckFailedException) {
+            log.warn("Could not check result of task {}; sending text without it", task.id)
+            task.outcomeText()
         } catch (e: Exception) {
-            log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
+            // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+            log.error("Secretary follow-up failed for task {}; sending fallback: {}", task.id, e.javaClass.simpleName)
             task.fallbackFollowUpText()
         }
 
         // Databasen og hendelsen må ha samme presisjon, ellers tror klienten at det er to ulike svar.
         val at = Instant.now().truncatedTo(ChronoUnit.MILLIS)
         try {
+            // Brukeren kan ha tømt samtalen mens svaret ble til.
+            if (!taskRepository.existsById(task.id)) return
             taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
         } catch (e: Exception) {
             // Tilkoblede klienter får svaret likevel. Resten får det etter neste omstart, siden oppgaven fortsatt venter på svar.
@@ -69,41 +72,13 @@ class SecretaryFollowUpService(
         )
     }
 
-    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String {
-        val ctx = baseContext.copy(
-            chatId = task.chatId,
-            userId = task.userId,
-            assistant = "SECRETARY",
-            taskId = task.id.toString(),
-        )
-        val prevChat = ChatIdContextHolder.get()
-        val prevUsage = TokenUsageContextHolder.get()
-        ChatIdContextHolder.set(task.chatId)
-        TokenUsageContextHolder.set(ctx)
-        return try {
-            secretaryChatService.chatWithTaskResult(
-                chatMemoryKey(task.userId, task.chatId),
-                resultNote(task),
-                UUID.randomUUID().toString(),
-                LocalDateTime.now().toString(),
-                SecretaryInvocationContext.from(ctx),
-            )
-        } finally {
-            if (prevChat != null) ChatIdContextHolder.set(prevChat) else ChatIdContextHolder.clear()
-            if (prevUsage != null) TokenUsageContextHolder.set(prevUsage) else TokenUsageContextHolder.clear()
-        }
-    }
-
-    private fun resultNote(task: SecretaryTaskEntity): String = buildString {
-        appendLine("[Oppgaveresultat]")
-        appendLine("Oppgave: ${task.title}")
-        if (task.status == SecretaryTaskStatus.failed) {
-            appendLine("Status: feilet")
-            appendLine("Feil: ${task.errorMessage ?: "ukjent feil"}")
-        } else {
-            appendLine("Status: ferdig")
-            appendLine("Resultat:")
-            appendLine(task.resultSummary.orEmpty())
-        }
-    }.trim()
+    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String? =
+        secretaryChatService.answerTaskResult(
+            baseContext.copy(
+                chatId = task.chatId,
+                userId = task.userId,
+                assistant = "SECRETARY",
+                taskId = task.id.toString(),
+            ),
+        ) { taskRepository.findById(task.id).orElse(null)?.resultNote() }
 }

@@ -9,7 +9,9 @@ import no.josefus.abuhint.service.ModelAwareTokenizer
 import no.josefus.abuhint.service.Tokenizer
 import dev.langchain4j.store.embedding.EmbeddingStore
 import dev.langchain4j.store.embedding.pinecone.PineconeEmbeddingStore
-import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
+import no.josefus.abuhint.conversation.ConversationId
+import no.josefus.abuhint.conversation.ConversationLog
+import no.josefus.abuhint.conversation.ConversationMemory
 import no.josefus.abuhint.tools.EmailService
 import no.josefus.abuhint.service.S3FileLinkService
 import no.josefus.abuhint.tools.PowerPointEmailTool
@@ -73,23 +75,14 @@ public class LangChain4jConfiguration {
         }
     }
 
+    /** Samtaler med en bruker huskes i loggen. Agentene trenger bare minne mens de løser én oppgave. */
     @Bean
-    fun chatMemoryProvider(
-        chatMemoryStore: ConcretePineconeChatMemoryStore,
-    ): ChatMemoryProvider {
-        val maxMessages = 100
-
-        return ChatMemoryProvider { chatId ->
-            val logger = org.slf4j.LoggerFactory.getLogger(LangChain4jConfiguration::class.java)
-            logger.info("Creating chat memory for chatId: $chatId with $maxMessages messages capacity")
-
-            MessageWindowChatMemory.builder() // Try using MessageWindowChatMemory instead
-                .id(chatId)
-                .maxMessages(maxMessages) // Adjust as needed
-                .chatMemoryStore(chatMemoryStore)
-                .build()
+    fun chatMemoryProvider(conversationLog: ConversationLog): ChatMemoryProvider =
+        ChatMemoryProvider { memoryId ->
+            ConversationId.fromMemoryId(memoryId.toString())
+                ?.let { ConversationMemory(it, conversationLog) }
+                ?: MessageWindowChatMemory.builder().id(memoryId).maxMessages(100).build()
         }
-    }
 
     @Bean
     fun emailService(

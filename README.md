@@ -78,6 +78,12 @@ GOOGLE_TOKEN_ENC_KEY=<base64-32-byte-aes-key>        # openssl rand -base64 32
 FAMILIE_DEFAULT_TIMEZONE=Europe/Oslo
 FAMILIE_DEEP_LINK_SUCCESS_URI=familieplanleggern://oauth/done   # default; override for your Android app scheme
 
+# Personvernsjekk og EU-modeller (Sliplane) – se «Personvernsjekk» før du slår den på
+PRIVACY_CHECK_ENABLED=false                         # false i produksjon til klientene kan tømme samtaler
+AI_SLIPLANE_API_KEY=<sliplane-key>                  # sjekken og følsomme samtaler
+AI_SLIPLANE_ABUHINT_CALENDAR=<sliplane-key>         # alle kalendersamtaler
+AI_SLIPLANE_ABUHINT_DEV=<sliplane-key>              # lokalt: brukes når de to andre mangler
+
 # Persistence (H2 in-mem default; override for Postgres in prod)
 DATASOURCE_URL=jdbc:h2:mem:abuhint;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
 DATASOURCE_USERNAME=sa
@@ -85,6 +91,44 @@ DATASOURCE_PASSWORD=
 DATASOURCE_DRIVER=org.h2.Driver                    # org.postgresql.Driver for prod
 JPA_DDL_AUTO=update
 ```
+
+### Personvernsjekk og EU-modeller
+
+Med `PRIVACY_CHECK_ENABLED=true` sjekkes hver melding før Abu-Hint eller Abdikverrulant svarer:
+
+| Samtale | Modell |
+|---------|--------|
+| Godkjent av sjekken | Som før (OpenAI, Gemini og agentene) |
+| For personlig | `sliplane/balanced` i EU, også for resten av samtalen |
+| Kalender (Familieplanleggern og `phoneCalendar` med `access: on`) | `sliplane/cheap` i EU, uten sjekk |
+
+- «For personlig» betyr personopplysninger om en bestemt person i private forhold. Vanlige coachspørsmål går gjennom.
+- Feiler sjekken, eller bruker den mer enn 10 sekunder, stopper meldingen med en feil. Den sendes aldri videre til OpenAI eller Gemini.
+- Samtalen med sekretæren låses til EU når kalenderen er lest eller en avtale er foreslått. Kalendertilgang alene låser ikke.
+- En låst samtale er låst til brukeren tømmer den. Utlogging endrer ingenting.
+- Bare godkjente meldinger og svarene på dem lagres i Pinecone.
+
+Uten bryteren brukes de samme modellene som før, og ingenting sendes til Sliplane. Slås den av igjen, gjelder heller ikke låsen: historikken i en låst samtale går da til de vanlige modellene.
+
+**Hver Sliplane-nøkkel må ha en guardrail med region EU.** Regionen følger nøkkelen og kan ikke settes eller kontrolleres av serveren. Uten guardrail brukes regionen Global, der modellene kan kjøre utenfor EU.
+
+Slå bryteren på i produksjon først når nøklene er klare (#57), og Android, iOS og web kan tømme samtaler på serveren. Ellers kan en bruker bli sittende med en låst samtale.
+
+**Tøm Pinecone-minnet før bryteren slås på**, også når den har vært av en periode. Minne som er lagret mens sjekken var av, er ikke sjekket og kan bli sendt til de vanlige modellene.
+
+Ved utrulling må også de gamle navnerommene i Pinecone slettes én gang. Minnet ligger nå under `ASSISTANT:bruker`, for eksempel `ABU_HINT:alice`. Navnerom med bare brukernavnet, `<lengde>:<bruker>:<chatId>` eller `worker-<taskId>` blir verken lest eller slettet av serveren, heller ikke når brukeren tømmer samtalen.
+
+### Samtaler per assistent
+
+Alle kall krever JWT. `{assistant}` er `ABU_HINT`, `ABDIKVERRULANT` eller `FAMILIEPLANLEGGERN`.
+
+| Metode | Path | Beskrivelse |
+|--------|------|-------------|
+| `GET` | `/api/conversations/{assistant}/messages?limit=50&offset=0` | Synlige meldinger for én assistent. |
+| `DELETE` | `/api/conversations/{assistant}` | Sletter meldinger, EU-lås og minne, og oppgavene for `ABU_HINT`. Svarer `204`. Kan gjentas hvis det feiler. Google-koblingen beholdes. |
+| `DELETE` | `/api/familie/device/{chatId}` | Sletter én samtale på telefonkalenderen. Svarer `204`. |
+
+Meldingene ligger i databasen til de slettes. Bruk derfor en varig database i produksjon.
 
 ### Telefonkalender i vanlig chat (sekretæren)
 
@@ -110,8 +154,9 @@ JPA_DDL_AUTO=update
 - Tidspunkter er ISO-8601 med offset. Heldagsavtaler har grenser på midnatt UTC og eksklusiv sluttdato, som i device-API-et.
 - Feltet stopper aldri en melding: flere enn 200 avtaler kortes ned og regnes som avkortet, tittel og sted kuttes på 500 tegn, og et felt som ikke lar seg lese regnes som `unavailable`.
 - Sekretæren leser avtalene med verktøyet `readPhoneCalendar` og foreslår nye med `proposePhoneCalendarEvent`. Serveren skriver aldri til kalenderen – brukeren lagrer forslaget selv i appen.
-- Avtalelista logges ikke, lagres ikke i databasen og embeddes ikke i langtidsminnet. Det sekretæren leste, ligger bare i samtalens korttidsminne i RAM. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
-- Spørsmålet og svarteksten lagres som i alle andre samtaler. Gjengir sekretæren en avtale i svaret, blir den teksten derfor med i langtidsminnet.
+- Avtalelista skrives aldri til applikasjonsloggen, og lista slik den kom fra telefonen lagres ikke. Oppfølgingssvar og agenter har ikke tilgang til kalenderen.
+- Avtalene sekretæren leser med verktøyet, lagres i samtaleloggen i databasen sammen med spørsmålet og svaret. De slettes når brukeren tømmer samtalen, og er med som historikk i senere meldinger.
+- Når personvernsjekken er på, svarer en EU-modell, samtalen låses til EU når kalenderen er brukt, og ingenting fra kalendersvaret lagres i langtidsminnet. Når den er av, lagres svarteksten der som i andre samtaler.
 
 Svaret kan ha vedlegg, men bare når forespørselen hadde `phoneCalendar`:
 
@@ -248,8 +293,13 @@ docker compose down      # stop and remove containers
 - See `docs/web-search.md` for web search env and failure modes.
 - `familie.*` block holds Google OAuth client + default timezone + AES-GCM token-encryption key. `spring.datasource` / `spring.jpa` default to H2 in-mem; override via `DATASOURCE_*` env vars for Postgres prod.
 
+### `conversation/` and `privacy/` packages
+- `ConversationLog` – every conversation per user and assistant in the database, including the EU lock. `ConversationTurns` runs one turn at a time per conversation.
+- `PrivacyRouter` – decides whether a turn goes to the ordinary models or the EU models. `PrivacyClassifier` is the check itself.
+- `ConversationClearing` – deletes the log, lock, memory and tasks for one assistant.
+
 ### Phone calendar in the secretary chat
-- `PhoneCalendarTurn` – the phone's calendar for one chat request, read leniently from `phoneCalendar`, plus the attachments collected for the reply. Never persisted.
+- `PhoneCalendarTurn` – the phone's calendar for one chat request, read leniently from `phoneCalendar`, plus the attachments collected for the reply. Not persisted itself; events the secretary reads end up in the conversation log.
 - `PhoneCalendarTool` – LangChain4j `@Tool`s `readPhoneCalendar` and `proposePhoneCalendarEvent`. Answers `unavailable` outside a live request.
 - `ChatAttachment` – `event_proposal` and `calendar_settings`, sent after the reply text by `SecretaryController`.
 

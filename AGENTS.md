@@ -7,7 +7,7 @@ It summarizes build/test commands and local code style expectations.
 - Stack: Kotlin 2.3.20, Java 25, Spring Boot 4.1.1, Maven wrapper.
 - Source layout: `src/main/kotlin/no/josefus/abuhint`.
 - Tests: `src/test/kotlin/no/josefus/abuhint` (JUnit 5 + Mockito).
-- External services: OpenAI, Pinecone, Resend, GitHub, Tavily/Brave web search.
+- External services: OpenAI, Gemini, Sliplane Inference (EU models), Pinecone, Resend, GitHub, Tavily/Brave web search.
 - CI: GitHub Actions workflow `.github/workflows/maven.yml` runs `./mvnw clean test` and `./mvnw package` on JDK 25 (matches `Dockerfile`).
 
 ## Build, Run, and Test Commands
@@ -87,7 +87,9 @@ These are inferred from the codebase; keep changes consistent.
 
 ## Repository Structure
 - `src/main/kotlin/no/josefus/abuhint` app code.
-  - `secretary/` – the secretary's tasks and tools. `PhoneCalendarTurn` + `PhoneCalendarTool` let the secretary read the phone's calendar sent in `phoneCalendar` on `/api/secretary/chat` and `/chat/stream`, and propose events as `ChatAttachment`s the user saves in the app. The server never writes to the calendar. Never log event titles, places or times, and never persist or embed the event list – what the secretary read stays only in the in-memory chat window. The reply text is stored like any other reply, so an event the secretary repeats there does reach long-term memory; do not promise otherwise.
+  - `secretary/` – the secretary's tasks and tools. `PhoneCalendarTurn` + `PhoneCalendarTool` let the secretary read the phone's calendar sent in `phoneCalendar` on `/api/secretary/chat` and `/chat/stream`, and propose events as `ChatAttachment`s the user saves in the app. The server never writes to the calendar. Never write event titles, places or times to the application log, and never persist or embed the event list the phone sent. What the secretary reads through the tool is stored in `ConversationLog` until the user clears the conversation. With the privacy check off, the reply text also reaches Pinecone; do not promise otherwise.
+  - `conversation/` – `ConversationLog` (the database log and the EU lock) and `ConversationTurns` (one turn at a time). A conversation is identified by user + assistant, not `chatId`.
+  - `privacy/` – `PrivacyRouter` chooses the ordinary or the EU models for every turn. A failed check must stop the turn: OpenAI and Gemini are never a fallback. Only approved turns may be stored in Pinecone, and EU model clients must not log requests or responses. `PRIVACY_CHECK_ENABLED` stays off in production until the clients can clear conversations, see `README.md`.
   - `familie/` – Familieplanleggern package. The Android app uses the phone's calendar through `/api/familie/device` (`DeviceCalendarAssistant`, see `docs/device-calendar.md`). The Google version remains for older clients: `TokenCipher` + JPA credential store, Google OAuth service/controller, Google Calendar client, `FamilieplanleggernTool` (propose → confirm), `FamilieplanleggernAssistant` + `FamilieChatService` + `FamilieController`. When adding new Familieplanleggern functionality, keep mutating operations behind the propose/confirm gate and never log plaintext Google tokens.
 - `src/test/kotlin/no/josefus/abuhint` tests.
 - `docs/` contains behavior/design notes for the chatbot system.

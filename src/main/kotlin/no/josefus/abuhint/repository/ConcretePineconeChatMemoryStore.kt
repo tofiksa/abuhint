@@ -29,6 +29,11 @@ class ConcretePineconeChatMemoryStore(
         .expireAfterWrite(5, TimeUnit.MINUTES)
         .build<String, EmbeddingMatch<TextSegment>?>()
 
+    override fun forget(memoryId: String) {
+        super.forget(memoryId)
+        pinnedSummaryCache.invalidate(memoryId)
+    }
+
     companion object {
         internal fun searchWithRequest(
             embeddingStore: dev.langchain4j.store.embedding.EmbeddingStore<TextSegment>,

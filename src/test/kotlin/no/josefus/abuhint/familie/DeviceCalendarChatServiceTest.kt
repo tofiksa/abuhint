@@ -1,5 +1,8 @@
 package no.josefus.abuhint.familie
 
+import dev.langchain4j.data.message.AiMessage
+import no.josefus.abuhint.conversation.InMemoryConversationLog
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.*
@@ -13,7 +16,7 @@ class DeviceCalendarChatServiceTest {
             it.getArgument<DeviceCalendarSessionEntity>(0).also { entity -> stored[entity.id] = entity }
         }
     }
-    private val service = DeviceCalendarChatService(assistant, sessions)
+    private val service = service()
 
     @Test
     fun `device chat attributes model usage and clears thread context`() {
@@ -32,7 +35,7 @@ class DeviceCalendarChatServiceTest {
         whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Sjekker.", read()))
         val request = DeviceTurnRequest("one", "I morgen?")
         val first = service.turn("user", "chat", request, "android")
-        val restarted = DeviceCalendarChatService(assistant, sessions)
+        val restarted = service()
         assertEquals(first, restarted.state("user", "chat"))
         assertEquals(first, restarted.turn("user", "chat", request, "android"))
         verify(assistant, times(1)).respond(any(), any())
@@ -168,6 +171,27 @@ class DeviceCalendarChatServiceTest {
         }
         assertTrue(service.state("user", "chat").messages.isEmpty())
     }
+
+    @Test
+    fun `kalendermodellen i EU kan be om oppslag og foreslå en avtale`() {
+        val privacy = ScriptedPrivacy(InMemoryConversationLog(), enabled = true)
+        val read = """{"text":"Sjekker.","action":{"type":"read_events","start":"2026-09-24T00:00:00Z","end":"2026-09-25T00:00:00Z","timezone":"Europe/Oslo","allDay":false}}"""
+        val create = """{"text":"Skal jeg legge til?","action":{"type":"create_event","start":"2026-09-24T16:00:00Z","end":"2026-09-24T17:00:00Z","timezone":"Europe/Oslo","title":"Tannlege","allDay":false}}"""
+        // Modeller uten JSON-modus pakker ofte svaret inn i en kodeblokk.
+        privacy.calendarModel.replies += listOf(AiMessage.from(read), AiMessage.from("```json\n$create\n```"))
+        val service = service(privacy)
+
+        val lookup = service.turn("user", "chat", DeviceTurnRequest("one", "Er torsdag ledig?"), "ios")
+        val result = DeviceOperationResult(lookup.pendingOperation!!.id, "success")
+        val proposal = service.turn("user", "chat", DeviceTurnRequest("two", result = result), "ios")
+
+        assertEquals("read_events", lookup.pendingOperation?.action?.type)
+        assertEquals("Tannlege", proposal.pendingOperation?.action?.title)
+        verifyNoInteractions(assistant)
+    }
+
+    private fun service(privacy: ScriptedPrivacy = ScriptedPrivacy(InMemoryConversationLog(), enabled = false)) =
+        DeviceCalendarChatService(assistant, privacy.euAssistants, privacy.properties, sessions)
 
     private fun read() = DeviceCalendarAction("read_events", "2026-09-24T00:00:00Z", "2026-09-25T00:00:00Z", "Europe/Oslo")
 

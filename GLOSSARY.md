@@ -21,8 +21,24 @@ Sekretærens svar til brukeren når en oppgave blir ferdig etter at chat-svaret 
 _Unngå_: callback, bakgrunnssvar
 
 **Telefonkalender**:
-Kalenderen på brukerens telefon, slik appen sender den med én melding. Serveren lagrer aldri avtalelista. Svarteksten lagres som ellers, også når sekretæren gjengir en avtale i den.
+Kalenderen på brukerens telefon, slik appen sender den med én melding. Serveren lagrer ikke lista appen sendte. Det sekretæren slår opp i den, og svarteksten, ligger i samtalen til brukeren tømmer den.
 _Unngå_: enhetskalender
 
 **Vedlegg**:
 Noe appen kan vise ved siden av svarteksten, for eksempel et avtaleforslag eller en snarvei til innstillingene.
+
+**Samtale**:
+Alt en bruker og én assistent har skrevet til hverandre, til brukeren tømmer den. En bruker har én samtale per assistent.
+_Unngå_: chat, økt
+
+**Tur**:
+Én melding fra brukeren og svaret på den. En samtale har bare én tur i gang om gangen.
+_Unngå_: runde, forespørsel
+
+**Personvernsjekk**:
+Vurderingen av om en tur er for personlig til å svares av modeller utenfor EU. Uten et klart svar stopper turen.
+_Unngå_: filter, moderering
+
+**EU-lås**:
+Markeringen på en samtale som har hatt en for personlig tur, eller der sekretæren har brukt telefonkalenderen. Modeller i EU svarer til brukeren tømmer samtalen.
+_Unngå_: sperre, sensitiv modus

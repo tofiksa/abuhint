@@ -109,7 +109,6 @@
   4. Then after LLM response: message storage (embed + add)
 - **Files**:
   - `repository/ConcretePineconeChatMemoryStore.kt` — `retrieveFromPineconeWithTokenLimit()`
-  - `repository/PineconeChatMemoryStore.kt:91` — `loadRecentMessagesFromPinecone()` generic query
 - **Solution**:
   1. Batch the semantic search and recent-messages search into a single Pinecone request where possible
   2. For `loadRecentMatches()`: instead of embedding a generic string, use metadata-only filtering on `order` field to get the N most recent vectors (Pinecone supports metadata filters)

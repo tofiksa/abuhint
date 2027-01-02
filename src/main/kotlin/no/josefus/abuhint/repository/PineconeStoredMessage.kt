@@ -7,7 +7,6 @@ import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.store.embedding.EmbeddingMatch
-import no.josefus.abuhint.service.ChatMessageUtils
 import org.slf4j.Logger
 
 /**
@@ -43,18 +42,7 @@ object PineconeStoredMessage {
         return formatted.startsWith(SUMMARY_PREFIX)
     }
 
-    fun parseFormattedText(formatted: String, logger: Logger? = null): ChatMessage? =
-        parseInternal(formatted, logger, mapSummaryToUser = false)
-
-    /** Warm-load maps summaries to user rows so they survive LangChain4j's single system slot. */
-    fun parseFormattedTextForWarmLoad(formatted: String, logger: Logger? = null): ChatMessage? =
-        parseInternal(formatted, logger, mapSummaryToUser = true)
-
-    private fun parseInternal(
-        formatted: String,
-        logger: Logger?,
-        mapSummaryToUser: Boolean,
-    ): ChatMessage? {
+    fun parseFormattedText(formatted: String, logger: Logger? = null): ChatMessage? {
         val text = formatted.trim()
         if (text.isBlank()) return null
         if (!shouldLoadFormattedText(text)) return null
@@ -78,53 +66,11 @@ object PineconeStoredMessage {
             messageType.uppercase().contains("USER") -> UserMessage(messageContent)
             messageType.uppercase().contains("AI") || messageType.uppercase().contains("ASSISTANT") ->
                 AiMessage(messageContent)
-            messageType.uppercase().contains("SYSTEM") -> {
-                if (mapSummaryToUser && text.startsWith(SUMMARY_PREFIX)) {
-                    UserMessage("Summary of earlier conversation: $messageContent")
-                } else {
-                    SystemMessage(messageContent)
-                }
-            }
+            messageType.uppercase().contains("SYSTEM") -> SystemMessage(messageContent)
             else -> {
                 logger?.warn("Unknown message type: $messageType (content preview: ${messageContent.take(50)}...)")
                 null
             }
         }
     }
-
-    /**
-     * New chat rows to persist after [MessageWindowChatMemory] updates.
-     * System prompts are excluded from alignment because their text changes every turn.
-     */
-    fun tailNewMessages(previous: List<ChatMessage>, current: List<ChatMessage>): List<ChatMessage> {
-        if (current.isEmpty()) return emptyList()
-        if (previous.isEmpty()) return current
-
-        val prev = previous.withoutSystemPrompts()
-        val cur = current.withoutSystemPrompts()
-
-        if (cur.size > prev.size) {
-            val added = cur.size - prev.size
-            return current.takeLast(added)
-        }
-
-        for (k in 1..prev.size) {
-            val overlap = prev.size - k
-            if (overlap == 0 || overlap > cur.size) continue
-            val prevTail = prev.drop(k)
-            val curPrefix = cur.take(overlap)
-            if (prevTail.indices.all { i -> fingerprint(prevTail[i]) == fingerprint(curPrefix[i]) }) {
-                val newCount = cur.size - overlap
-                if (newCount <= 0) return emptyList()
-                return current.takeLast(newCount)
-            }
-        }
-        return emptyList()
-    }
-
-    private fun List<ChatMessage>.withoutSystemPrompts(): List<ChatMessage> =
-        filterNot { it is SystemMessage }
-
-    private fun fingerprint(message: ChatMessage): String =
-        "${message.type()}:${normalizeForDedupe(ChatMessageUtils.getMessageText(message))}"
 }

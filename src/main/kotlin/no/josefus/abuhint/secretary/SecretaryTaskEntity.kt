@@ -6,6 +6,7 @@ import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import no.josefus.abuhint.conversation.TASK_RESULT_MARKER
 import java.time.Instant
 import java.util.UUID
 
@@ -72,11 +73,30 @@ class SecretaryTaskEntity(
     @Column(name = "follow_up_pending", nullable = false)
     var followUpPending: Boolean = false,
 ) {
+    fun hasResult(): Boolean = !resultSummary.isNullOrBlank() || !errorMessage.isNullOrBlank()
+
+    /** Oppgavesvaret slik sekretæren får det. Begge felt er med, så personvernsjekken ser alt modellen kan lese. */
+    fun resultNote(): String = buildString {
+        appendLine(TASK_RESULT_MARKER)
+        appendLine("Oppgave: $title")
+        appendLine("Status: $status")
+        if (!resultSummary.isNullOrBlank()) appendLine("Resultat:\n$resultSummary")
+        if (!errorMessage.isNullOrBlank()) {
+            appendLine("Feil: $errorMessage")
+        } else if (status == SecretaryTaskStatus.failed) {
+            appendLine("Feil: ukjent feil")
+        }
+    }.trim()
+
     /** Oppfølgingssvaret når sekretæren ikke kan formulere det selv. */
     fun fallbackFollowUpText(): String =
+        resultSummary?.takeIf { it.isNotBlank() && status != SecretaryTaskStatus.failed } ?: outcomeText()
+
+    /** Sier bare hvordan det gikk, for svar som ikke er sjekket for personlig innhold. */
+    fun outcomeText(): String =
         if (status == SecretaryTaskStatus.failed) {
             "Jeg fikk dessverre ikke svar på «$title». Vil du at jeg prøver igjen?"
         } else {
-            resultSummary?.takeIf { it.isNotBlank() } ?: "«$title» er ferdig."
+            "«$title» er ferdig."
         }
 }

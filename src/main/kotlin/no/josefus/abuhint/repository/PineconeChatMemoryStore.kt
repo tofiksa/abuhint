@@ -1,14 +1,13 @@
 package no.josefus.abuhint.repository
 
-import dev.langchain4j.data.embedding.Embedding
 import dev.langchain4j.data.document.Metadata
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
-import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
-import dev.langchain4j.store.memory.chat.ChatMemoryStore
 import com.github.benmanes.caffeine.cache.Caffeine
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import no.josefus.abuhint.configuration.LangChain4jConfiguration
 import no.josefus.abuhint.service.EmbeddingCache
 import org.slf4j.LoggerFactory
@@ -21,14 +20,14 @@ import java.util.concurrent.atomic.AtomicLong
 abstract class PineconeChatMemoryStore(
     val langChain4jConfiguration: LangChain4jConfiguration,
     private val embeddingCache: EmbeddingCache
-) : ChatMemoryStore {
+) {
     private val logger = LoggerFactory.getLogger(PineconeChatMemoryStore::class.java)
 
     // Bounded cache for session messages
     private val memoryCache = Caffeine.newBuilder()
         .maximumSize(1000)
         .expireAfterAccess(2, TimeUnit.HOURS)
-        .build<String, MutableList<ChatMessage>>()
+        .build<String, List<ChatMessage>>()
 
     // Message counter for unique IDs
     private val messageCounters = ConcurrentHashMap<String, AtomicLong>()
@@ -38,180 +37,39 @@ abstract class PineconeChatMemoryStore(
         .expireAfterAccess(2, TimeUnit.HOURS)
         .build<String, Int>()
 
-    @org.springframework.beans.factory.annotation.Value("\${pinecone.load-recent-on-cache-miss:false}")
-    private var loadRecentOnCacheMiss: Boolean = false
+    // En tur består bare av brukerens melding og svaret.
+    private fun messagePrefix(message: ChatMessage): String = if (message is UserMessage) "USER" else "AI"
 
-    override fun getMessages(memoryId: Any): MutableList<ChatMessage> {
-        val id = memoryId.toString()
-        
-        // Return from cache if available
-        val cachedMessages = memoryCache.getIfPresent(id)
-        if (cachedMessages != null && cachedMessages.isNotEmpty()) {
-            return cachedMessages.toMutableList()
-        }
-        
-        // Optionally skip remote warm-load to avoid extra latency on cold start
-        if (!loadRecentOnCacheMiss) {
-            logger.debug("Cache miss for ID: $id; skipping Pinecone warm-load (loadRecentOnCacheMiss=false)")
-            return mutableListOf()
-        }
-
-        // If cache is empty, try to load recent messages from Pinecone
-        // This ensures long-term memory is available even after restart
-        // Note: This is best-effort - if it fails, cache will be populated as new messages arrive
+    /** Gjør en ferdig tur søkbar. En feil her skal ikke ta fra brukeren svaret. */
+    fun rememberTurn(memoryId: String, userMessage: String, reply: String) {
         try {
-            logger.debug("Cache is empty for ID: $id, attempting to load from Pinecone")
-            val recentMessages = loadRecentMessagesFromPinecone(id)
-            if (recentMessages.isNotEmpty()) {
-                memoryCache.put(id, recentMessages.toMutableList())
-                logger.info("Loaded ${recentMessages.size} recent messages from Pinecone for ID: $id")
-                return recentMessages.toMutableList()
-            } else {
-                logger.debug("No messages found in Pinecone for ID: $id (this is normal for new conversations)")
-            }
-        } catch (e: Exception) {
-            // This is not critical - cache will be populated as new messages arrive
-            logger.debug("Could not load recent messages from Pinecone for ID: $id: ${e.message}. " +
-                    "This is normal and cache will be populated as new messages arrive.")
-        }
-        
-        return mutableListOf()
-    }
-    
-    /**
-     * Loads the most recent messages from Pinecone for a given memory ID.
-     * This is used to populate cache when it's empty (e.g., after restart).
-     * 
-     * Note: Pinecone doesn't support querying all messages in a namespace directly.
-     * We use a generic query that should match conversation content to retrieve messages.
-     */
-    protected fun loadRecentMessagesFromPinecone(memoryId: String): List<ChatMessage> {
-        try {
-            val embeddingStore = langChain4jConfiguration.embeddingStore(
-                langChain4jConfiguration.embeddingModel(),
-                memoryId
-            )
-            
             val embeddingModel = langChain4jConfiguration.embeddingModel()
-            
-            // Use a generic query that should match conversation content
-            // Since we can't query by namespace directly, we use a query that semantically
-            // matches typical conversation patterns
-            val queryText = "conversation chat message user assistant"
-            val queryEmbedding = embeddingCache.getOrCompute(queryText, embeddingModel)
-            
-            logger.debug("Loading recent messages from Pinecone for memoryId: $memoryId (namespace: ${memoryId.ifEmpty { "startup" }})")
-            
-            val searchResults: List<dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment>> =
-                ConcretePineconeChatMemoryStore.searchWithRequest(
-                    embeddingStore = embeddingStore,
-                    queryEmbedding = queryEmbedding,
-                    maxResults = 100,
-                    minScore = 0.0,
-                    logger = logger
-                )
+            val embeddingStore = langChain4jConfiguration.embeddingStore(embeddingModel, memoryId)
+            val turn = listOf(UserMessage(userMessage), AiMessage(reply))
+            val window = (memoryCache.getIfPresent(memoryId).orEmpty() + turn).takeLast(100)
+            memoryCache.put(memoryId, window)
 
-            val sortedResults = searchResults.sortedWith { a, b ->
-                PineconeStoredMessage.compareByRecency(a, b)
-            }
-
-            val messages = sortedResults.mapNotNull { match ->
-                val parsed = PineconeStoredMessage.parseFormattedTextForWarmLoad(match.embedded().text(), logger)
-                if (parsed == null) {
-                    logger.debug("Failed to parse message segment: ${match.embedded().text().take(100)}")
-                }
-                parsed
-            }.dedupeConsecutiveByText()
-                .takeLast(100)
-
-            registerLoadedHistory(memoryId, messages, sortedResults)
-
-            logger.info("Loaded ${messages.size} messages from Pinecone for ID: $memoryId (from ${searchResults.size} search results)")
-            if (messages.isEmpty() && searchResults.isNotEmpty()) {
-                logger.warn("Found ${searchResults.size} search results but parsed 0 messages. This might indicate a format mismatch.")
-                // Log first few results for debugging
-                searchResults.take(3).forEach { match ->
-                    logger.debug("Sample search result: ${match.embedded().text().take(200)}")
-                }
-            }
-            return messages
-        } catch (e: Exception) {
-            logger.error("Failed to load recent messages from Pinecone: ${e.message}", e)
-            return emptyList()
-        }
-    }
-
-    /**
-     * Normalizes message type from LangChain4j format to our storage format.
-     * Examples: "USER_MESSAGE" -> "USER", "AI_MESSAGE" -> "AI", "SYSTEM_MESSAGE" -> "SYSTEM"
-     */
-    private fun normalizeMessageType(type: String): String {
-        return when {
-            type.uppercase().contains("USER") -> "USER"
-            type.uppercase().contains("AI") || type.uppercase().contains("ASSISTANT") -> "AI"
-            type.uppercase().contains("SYSTEM") -> "SYSTEM"
-            else -> type.uppercase()
-        }
-    }
-    
-    private fun registerLoadedHistory(
-        memoryId: String,
-        messages: List<ChatMessage>,
-        sortedSearchResults: List<dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment>>,
-    ) {
-        if (messages.isEmpty()) return
-        val maxOrder = sortedSearchResults.maxOfOrNull { match ->
-            match.embedded().metadata().getLong("order") ?: Long.MIN_VALUE
-        } ?: Long.MIN_VALUE
-        if (maxOrder >= 0) {
-            messageCounters.computeIfAbsent(memoryId) { AtomicLong(0) }
-                .updateAndGet { existing -> maxOf(existing, maxOrder + 1) }
-        }
-    }
-
-    private fun List<ChatMessage>.dedupeConsecutiveByText(): List<ChatMessage> {
-        if (isEmpty()) return this
-        val deduped = mutableListOf<ChatMessage>()
-        var lastKey: String? = null
-        for (message in this) {
-            val key = PineconeStoredMessage.normalizeForDedupe(
-                no.josefus.abuhint.service.ChatMessageUtils.getMessageText(message),
-            )
-            if (key == lastKey) continue
-            lastKey = key
-            deduped.add(message)
-        }
-        return deduped
-    }
-
-    override fun updateMessages(memoryId: Any, messages: List<ChatMessage>) {
-        try {
-            val id = memoryId.toString()
-            val embeddingStore = langChain4jConfiguration.embeddingStore(
-                langChain4jConfiguration.embeddingModel(), 
-                id
-            )
-            val embeddingModel = langChain4jConfiguration.embeddingModel()
-            
-            val previousSnapshot = memoryCache.getIfPresent(id)?.toList() ?: emptyList()
-            memoryCache.put(id, messages.toMutableList())
-
-            val newMessages = PineconeStoredMessage.tailNewMessages(previousSnapshot, messages)
-            val currentCount = messages.size
-
-            if (newMessages.isNotEmpty()) {
-                storeMessagesToPinecone(id, newMessages, embeddingStore, embeddingModel)
-
-                logger.info("Stored ${newMessages.size} new messages to Pinecone for ID: $id (total: $currentCount)")
-                maybeStoreSummary(id, messages, embeddingStore, embeddingModel, currentCount)
-            } else {
-                logger.debug("No new messages to store for ID: $id (window size: $currentCount)")
-            }
+            storeMessagesToPinecone(memoryId, turn, embeddingStore, embeddingModel)
+            maybeStoreSummary(memoryId, window, embeddingStore, embeddingModel)
         } catch (e: Exception) {
             logger.error("Failed to update chat memory in Pinecone: ${e.message}", e)
         }
     }
-    
+
+    /** Sletter alt som er husket. Feil går videre, så brukeren ikke får vite at noe er slettet når det ikke er det. */
+    open fun forget(memoryId: String) {
+        val embeddingStore = langChain4jConfiguration.embeddingStore(langChain4jConfiguration.embeddingModel(), memoryId)
+        try {
+            embeddingStore.removeAll()
+        } catch (e: StatusRuntimeException) {
+            // Navnerommet finnes ikke før den første turen er husket, og da er det ingenting å slette.
+            if (e.status.code != Status.Code.NOT_FOUND) throw e
+        }
+        memoryCache.invalidate(memoryId)
+        messageCounters.remove(memoryId)
+        summaryStoredUpTo.invalidate(memoryId)
+    }
+
     /**
      * Stores individual messages to Pinecone for efficient semantic search.
      * Each message is stored separately with a unique ID.
@@ -238,8 +96,7 @@ abstract class PineconeChatMemoryStore(
                 }
 
                 // Format message text with type prefix for parsing later
-                // Normalize message type: "USER_MESSAGE" -> "USER", "AI_MESSAGE" -> "AI", etc.
-                val messageType = normalizeMessageType(message.type().toString())
+                val messageType = messagePrefix(message)
                 val formattedMessageText = "$messageType: $messageText"
                 val metadata = Metadata.from(
                     mapOf(
@@ -267,8 +124,8 @@ abstract class PineconeChatMemoryStore(
         messages: List<ChatMessage>,
         embeddingStore: dev.langchain4j.store.embedding.EmbeddingStore<TextSegment>,
         embeddingModel: dev.langchain4j.model.embedding.EmbeddingModel,
-        currentCount: Int
     ) {
+        val currentCount = messages.size
         val summaryThreshold = 50
         val keepRecent = 10
         val summaryStep = 25
@@ -307,19 +164,11 @@ abstract class PineconeChatMemoryStore(
         val parts = limited.mapNotNull { message ->
             val content = getMessageText(message).trim()
             if (content.isBlank()) return@mapNotNull null
-            val prefix = normalizeMessageType(message.type().toString())
+            val prefix = messagePrefix(message)
             "$prefix: ${content.take(200)}"
         }
         return parts.joinToString(" | ").take(1200)
     }
 
-    override fun deleteMessages(memoryId: Any) {
-        val id = memoryId.toString()
-        memoryCache.invalidate(id)
-        messageCounters.remove(id)
-        
-        logger.info("Deleted chat memory cache for ID: $id (Pinecone data remains)")
-    }
-    
     private fun getMessageText(message: ChatMessage): String = no.josefus.abuhint.service.ChatMessageUtils.getMessageText(message)
 }

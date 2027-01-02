@@ -1,21 +1,31 @@
 package no.josefus.abuhint.familie
 
-import dev.langchain4j.data.message.UserMessage
-import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
+import dev.langchain4j.agent.tool.ToolExecutionRequest
+import dev.langchain4j.data.message.AiMessage
+import no.josefus.abuhint.conversation.ConversationTurns
+import no.josefus.abuhint.conversation.InMemoryConversationLog
+import no.josefus.abuhint.conversation.RecordingListener
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 
+@ExtendWith(OutputCaptureExtension::class)
 class FamilieChatServiceTest {
 
     private val assistant: FamilieplanleggernAssistant = mock()
-    private val chatMemoryStore: ConcretePineconeChatMemoryStore = mock()
     private val props = FamilieplanleggernProperties(
         googleClientId = "c",
         googleClientSecret = "s",
@@ -24,7 +34,7 @@ class FamilieChatServiceTest {
         tokenEncryptionKeyBase64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     )
 
-    private val service = FamilieChatService(assistant, chatMemoryStore, props)
+    private val service = service(ScriptedPrivacy(InMemoryConversationLog(), enabled = false))
 
     @Test
     fun `buildDateTimeContext prefers client timezone and sentAt`() {
@@ -42,32 +52,21 @@ class FamilieChatServiceTest {
         whenever(assistant.chat(any(), any(), any())).thenReturn("Hei!")
 
         for (userId in listOf("alice", "bob")) {
-            service.processChat("chat-1", "hei", userId, null, TokenUsageContext(userId, "chat-1", "FAMILIE", "web"))
+            service.processChat(TokenUsageContext(userId, "chat-1", "FAMILIE", "web"), "hei", null)
         }
 
-        verify(assistant).chat(eq("5:alice:chat-1"), any(), any())
-        verify(assistant).chat(eq("3:bob:chat-1"), any(), any())
+        verify(assistant).chat(eq("FAMILIEPLANLEGGERN:alice"), any(), any())
+        verify(assistant).chat(eq("FAMILIEPLANLEGGERN:bob"), any(), any())
     }
 
     @Test
-    fun `kalenderverktøyene finner innlogget bruker via minnenøkkelen`() {
-        var boundUser: String? = null
-        whenever(assistant.chat(any(), any(), any())).thenAnswer {
-            boundUser = FamilieUserChatRegistry.userIdFor(it.getArgument(0))
-            "Hei!"
-        }
+    fun `feilmeldingen fra modellen logges ikke`(output: CapturedOutput) {
+        whenever(assistant.chat(any(), any(), any())).thenThrow(IllegalStateException("gjengitt melding"))
 
-        service.processChat("chat-1", "hei", "alice", null, TokenUsageContext("alice", "chat-1", "FAMILIE", "web"))
+        service.processChat(TokenUsageContext("alice", "chat-1", "FAMILIE", "web"), "hei", null)
 
-        assertEquals("alice", boundUser)
-    }
-
-    @Test
-    fun `historikk hentes bare fra minnet til innlogget bruker`() {
-        whenever(chatMemoryStore.getMessages("5:alice:chat-1")).thenReturn(mutableListOf(UserMessage("hemmelig")))
-
-        assertEquals(1, service.getChatHistory("alice", "chat-1").size)
-        assertEquals(0, service.getChatHistory("bob", "chat-1").size)
+        assertTrue(output.all.contains("IllegalStateException"))
+        assertFalse(output.all.contains("gjengitt melding"))
     }
 
     @Test
@@ -75,4 +74,50 @@ class FamilieChatServiceTest {
         val ctx = service.buildDateTimeContext(null)
         assertTrue(ctx.contains("Europe/Oslo"), "expected default zone in: $ctx")
     }
+
+    @Test
+    fun `kalendermodellen i EU svarer og kan bruke Google-verktøyene når sjekken er på`() {
+        val calendarClient = mock<GoogleCalendarClient>()
+        whenever(calendarClient.listCalendars("alice")).thenReturn(emptyList())
+        val privacy = euPrivacy(calendarClient)
+        privacy.calendarModel.replies += listOf(
+            AiMessage.from(ToolExecutionRequest.builder().id("1").name("listCalendars").arguments("{}").build()),
+            AiMessage.from("Du har ingen kalendere."),
+        )
+
+        val reply = service(privacy).processChat(alice, "Hvilke kalendere har jeg?", null)
+
+        assertEquals("Du har ingen kalendere.", reply)
+        verify(calendarClient).listCalendars("alice")
+        verifyNoInteractions(assistant)
+        assertTrue(privacy.classifier.requests.isEmpty())
+    }
+
+    @Test
+    fun `svaret fra kalendermodellen strømmes`() {
+        val privacy = euPrivacy(mock())
+        privacy.calendarModel.replies += AiMessage.from("Hei!")
+        val listener = RecordingListener()
+
+        service(privacy).processChatStream(alice, "hei", null, listener)
+
+        assertEquals(listOf("Hei!"), listener.replies)
+        verifyNoInteractions(assistant)
+    }
+
+    private val alice = TokenUsageContext("alice", "chat-1", "FAMILIE", "web")
+
+    private fun euPrivacy(calendarClient: GoogleCalendarClient) = ScriptedPrivacy(
+        InMemoryConversationLog(),
+        enabled = true,
+        googleCalendarTool = FamilieplanleggernTool(
+            calendarClient,
+            mock { on { load("alice") } doReturn mock<GoogleCredentials>() },
+            InMemoryProposalStore(),
+            props,
+        ),
+    )
+
+    private fun service(privacy: ScriptedPrivacy) =
+        FamilieChatService(assistant, privacy.euAssistants, privacy.properties, ConversationTurns(), props)
 }

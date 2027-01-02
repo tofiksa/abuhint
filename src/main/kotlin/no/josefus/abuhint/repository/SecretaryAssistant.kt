@@ -64,6 +64,8 @@ interface SecretaryAssistant {
         - Hvis oppgaven feilet: si kort at du ikke fikk et svar, og spør om du skal prøve igjen.
 
         Dagens dato og tid: {{dateTime}}
+
+        {{recap}}
         """,
     )
     fun chat(
@@ -71,6 +73,7 @@ interface SecretaryAssistant {
         @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
+        @V("recap") recap: String,
         parameters: InvocationParameters,
     ): String
 
@@ -97,6 +100,8 @@ interface SecretaryAssistant {
         - Hvis oppgaven feilet: si kort at du ikke fikk et svar, og spør om du skal prøve igjen.
 
         Dagens dato og tid: {{dateTime}}
+
+        {{recap}}
         """,
     )
     fun chatStream(
@@ -104,6 +109,7 @@ interface SecretaryAssistant {
         @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
+        @V("recap") recap: String,
         parameters: InvocationParameters,
     ): TokenStream
 }

@@ -302,17 +302,28 @@ class SecretaryTaskService(
             parentAgent = "SECRETARY",
         )
         return CompletableFuture.supplyAsync(
-            { workerExecutionService.run(execution.agentId, task.id, execution.brief, workerContext) },
+            {
+                check(taskRepository.existsById(task.id)) { "Oppgaven ble slettet før agenten startet" }
+                workerExecutionService.run(execution.agentId, task.id, execution.brief, workerContext)
+            },
             workerExecutor,
         )
             .orTimeout(properties.workerTimeoutMs, MILLISECONDS)
             .whenComplete { result, error -> complete(task.id, execution.id, result, error) }
     }
 
+    /** En agent i kø starter ikke. En som er i gang, avbrytes ikke, men resultatet forkastes. */
+    fun deleteTasks(userId: String) {
+        val tasks = taskRepository.findAllByUserId(userId)
+        taskRepository.deleteAllOf(userId)
+        tasks.forEach { workerExecutionService.forget(it.id) }
+    }
+
     private fun complete(taskId: UUID, executionId: UUID, result: String?, throwable: Throwable?) {
         val error = throwable?.rootCause()
         if (error != null) {
-            log.error("Delegation failed for task {}", taskId, error)
+            // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+            log.error("Delegation failed for task {}: {}", taskId, error.javaClass.simpleName)
         }
         val errorMessage = when (error) {
             null -> null
@@ -321,7 +332,8 @@ class SecretaryTaskService(
         }
         try {
             val saved = transactionTemplate.execute {
-                val task = reloadTask(taskId)
+                // Brukeren kan ha tømt samtalen mens agenten jobbet.
+                val task = taskRepository.findById(taskId).orElse(null) ?: return@execute null
                 // Et sent svar etter tidsavbrudd skal ikke overskrive at oppgaven allerede feilet.
                 if (task.status != SecretaryTaskStatus.running) return@execute null
                 if (errorMessage != null) {

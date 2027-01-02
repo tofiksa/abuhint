@@ -1,11 +1,7 @@
 package no.josefus.abuhint.repository
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest
 import dev.langchain4j.data.embedding.Embedding
 import dev.langchain4j.data.document.Metadata
-import dev.langchain4j.data.message.AiMessage
-import dev.langchain4j.data.message.ToolExecutionResultMessage
-import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.model.embedding.EmbeddingModel
 import dev.langchain4j.model.output.Response
@@ -13,9 +9,14 @@ import dev.langchain4j.store.embedding.EmbeddingMatch
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest
 import dev.langchain4j.store.embedding.EmbeddingSearchResult
 import dev.langchain4j.store.embedding.EmbeddingStore
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import no.josefus.abuhint.configuration.LangChain4jConfiguration
 import no.josefus.abuhint.service.EmbeddingCache
+import no.josefus.abuhint.service.SimpleTokenizer
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatCode
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -92,8 +93,58 @@ class ConcretePineconeChatMemoryStoreTest {
     }
 
     @Test
-    fun `verktøyresultat med avtaler embeddes ikke, men svarteksten gjør det`() {
+    fun `spørsmålet og svaret embeddes når en tur huskes`() {
         val embeddingStore = RecordingEmbeddingStore()
+        val store = memoryStore(embeddingStore)
+
+        store.rememberTurn("ABU_HINT:bob", "Hva er god tilbakemelding?", "Den er konkret.")
+
+        assertThat(embeddingStore.embedded.map { it.text() })
+            .containsExactly("USER: Hva er god tilbakemelding?", "AI: Den er konkret.")
+    }
+
+    @Test
+    fun `et glemt minne gir ingen treff`() {
+        val embeddingStore = RecordingEmbeddingStore()
+        val store = memoryStore(embeddingStore)
+        store.rememberTurn("ABU_HINT:bob", "Hva er god tilbakemelding?", "Den er konkret.")
+
+        store.forget("ABU_HINT:bob")
+
+        assertThat(embeddingStore.embedded).isEmpty()
+    }
+
+    @Test
+    fun `et glemt sammendrag hentes ikke fra mellomlageret`() {
+        val summary = PineconeStoredMessage.SUMMARY_PREFIX + " Bob vil bli bedre på tilbakemeldinger."
+        val store = memoryStore(RecordingEmbeddingStore(summary = summary))
+        assertThat(retrievedTexts(store)).contains(summary)
+
+        store.forget("ABU_HINT:bob")
+
+        assertThat(retrievedTexts(store)).doesNotContain(summary)
+    }
+
+    @Test
+    fun `en bruker uten minne i Pinecone kan glemmes`() {
+        val embeddingStore = RecordingEmbeddingStore(removeFailure = StatusRuntimeException(Status.NOT_FOUND))
+
+        assertThatCode { memoryStore(embeddingStore).forget("ABU_HINT:bob") }.doesNotThrowAnyException()
+    }
+
+    @Test
+    fun `den som glemmer får vite at Pinecone feilet`() {
+        val embeddingStore = RecordingEmbeddingStore(removeFailure = StatusRuntimeException(Status.UNAVAILABLE))
+
+        assertThatThrownBy { memoryStore(embeddingStore).forget("ABU_HINT:bob") }
+            .isInstanceOf(StatusRuntimeException::class.java)
+    }
+
+    private fun retrievedTexts(store: ConcretePineconeChatMemoryStore): List<String> =
+        store.retrieveFromPineconeWithTokenLimit("ABU_HINT:bob", "tilbakemelding", 1000, SimpleTokenizer())
+            .map { it.embedded().text() }
+
+    private fun memoryStore(embeddingStore: EmbeddingStore<TextSegment>): ConcretePineconeChatMemoryStore {
         val embeddingModel = mock<EmbeddingModel> {
             on { embed(any<String>()) } doReturn Response.from(Embedding.from(floatArrayOf(1f)))
         }
@@ -101,31 +152,13 @@ class ConcretePineconeChatMemoryStoreTest {
             on { embeddingModel() } doReturn embeddingModel
             on { embeddingStore(any(), any()) } doReturn embeddingStore
         }
-        val store = ConcretePineconeChatMemoryStore(configuration, EmbeddingCache())
-        val readCalendar = ToolExecutionRequest.builder()
-            .id("call-1")
-            .name("readPhoneCalendar")
-            .arguments("""{"from":"2027-01-05T00:00:00","to":"2027-01-06T00:00:00"}""")
-            .build()
-
-        store.updateMessages(
-            "bruker:chat",
-            listOf(
-                UserMessage.from("Hva skjer tirsdag?"),
-                AiMessage.from(readCalendar),
-                ToolExecutionResultMessage.from(
-                    readCalendar,
-                    """{"status":"ok","events":[{"title":"Tannlege","location":"Storgata 1"}]}""",
-                ),
-                AiMessage.from("Du har én avtale tirsdag."),
-            ),
-        )
-
-        assertThat(embeddingStore.embedded.map { it.text() })
-            .containsExactly("USER: Hva skjer tirsdag?", "AI: Du har én avtale tirsdag.")
+        return ConcretePineconeChatMemoryStore(configuration, EmbeddingCache())
     }
 
-    private class RecordingEmbeddingStore : EmbeddingStore<TextSegment> {
+    private class RecordingEmbeddingStore(
+        private val removeFailure: RuntimeException? = null,
+        private var summary: String? = null,
+    ) : EmbeddingStore<TextSegment> {
         var lastRequest: EmbeddingSearchRequest? = null
         val embedded = mutableListOf<TextSegment>()
 
@@ -135,7 +168,7 @@ class ConcretePineconeChatMemoryStoreTest {
                 0.9,
                 "test-id",
                 request.queryEmbedding(),
-                TextSegment.from("USER: hi")
+                TextSegment.from(summary ?: "USER: hi")
             )
             return EmbeddingSearchResult(listOf(match))
         }
@@ -149,6 +182,12 @@ class ConcretePineconeChatMemoryStoreTest {
         override fun add(embedding: Embedding, embedded: TextSegment): String {
             this.embedded += embedded
             return "id"
+        }
+
+        override fun removeAll() {
+            removeFailure?.let { throw it }
+            embedded.clear()
+            summary = null
         }
 
         override fun addAll(embeddings: List<Embedding>): List<String> = emptyList()

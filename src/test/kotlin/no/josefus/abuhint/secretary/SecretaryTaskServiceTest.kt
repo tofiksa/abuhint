@@ -5,20 +5,23 @@ import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.PlatformTransactionManager
@@ -52,6 +55,7 @@ import kotlin.test.assertTrue
 ])
 // Ingen testtransaksjon: workeren kjører på egne tråder og må se det som er committet.
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@ExtendWith(OutputCaptureExtension::class)
 class SecretaryTaskServiceTest {
 
     @Autowired lateinit var taskRepository: SecretaryTaskRepository
@@ -61,7 +65,7 @@ class SecretaryTaskServiceTest {
     private val worker = mock<WorkerExecutionService>()
     private val events = CopyOnWriteArrayList<Any>()
     private val secretaryChatService = mock<SecretaryChatService> {
-        on { chatWithTaskResult(any(), any(), any(), any(), any()) } doReturn "Svar fra sekretæren"
+        on { answerTaskResult(any(), any()) } doReturn "Svar fra sekretæren"
     }
     private val eventPublisher: ApplicationEventPublisher = ApplicationEventPublisher { event ->
         events.add(event)
@@ -174,7 +178,7 @@ class SecretaryTaskServiceTest {
 
         val message = delegateInBackground(task) { "Sol og 12 grader" }
 
-        verify(secretaryChatService).chatWithTaskResult(eq("2:u1:c1"), argThat { contains("Sol og 12 grader") }, any(), any(), any())
+        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { invoke()!!.contains("Sol og 12 grader") })
         assertEquals("Svar fra sekretæren", message.text)
         assertEquals(listOf(task.id.toString(), "c1", "u1"), listOf(message.taskId, message.chatId, message.userId))
         val view = snapshotTask()
@@ -190,7 +194,7 @@ class SecretaryTaskServiceTest {
 
         delegateInBackground(task) { error("Fant ingen kilder") }
 
-        verify(secretaryChatService).chatWithTaskResult(eq("2:u1:c1"), argThat { contains("Fant ingen kilder") }, any(), any(), any())
+        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { invoke()!!.contains("Fant ingen kilder") })
         assertEquals("Svar fra sekretæren", snapshotTask().followUpText)
     }
 
@@ -210,7 +214,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svikter`() {
-        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -219,7 +223,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `feilet oppgave får fast oppfølgingssvar når språkmodellen svikter`() {
-        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenThrow(IllegalStateException("LLM nede"))
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenThrow(IllegalStateException("LLM nede"))
 
         delegateInBackground(saveTask()) { error("Fant ingen kilder") }
 
@@ -228,7 +232,7 @@ class SecretaryTaskServiceTest {
 
     @Test
     fun `ferdig oppgave får resultatet som oppfølgingssvar når språkmodellen svarer tomt`() {
-        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenReturn(" ")
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenReturn(" ")
 
         val message = delegateInBackground(saveTask()) { "Sol og 12 grader" }
 
@@ -240,7 +244,7 @@ class SecretaryTaskServiceTest {
     fun `svar om et gammelt forsøk lagres ikke når et nytt er ferdig`() {
         val task = saveTask()
         val results = ArrayDeque(listOf({ error("Fant ingen kilder") }, { "Tre kilder" }))
-        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenAnswer {
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenAnswer {
             // Brukeren ber om et nytt forsøk mens sekretæren formulerer svaret om det forrige.
             service().delegateTask(task.id, "u1", baseContext())
             "Det feilet"
@@ -257,7 +261,7 @@ class SecretaryTaskServiceTest {
     @Test
     fun `nytt forsøk erstatter det forrige oppfølgingssvaret`() {
         val task = saveTask()
-        whenever(secretaryChatService.chatWithTaskResult(any(), any(), any(), any(), any())).thenReturn("Det feilet", "Nå gikk det")
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenReturn("Det feilet", "Nå gikk det")
         delegateInBackground(task) { error("Fant ingen kilder") }
 
         val second = delegateInBackground(task) { "Tre kilder" }
@@ -265,6 +269,75 @@ class SecretaryTaskServiceTest {
         val view = snapshotTask()
         assertEquals("Nå gikk det", view.followUpText)
         assertEquals(second.at, view.followUpAt)
+    }
+
+    @Test
+    fun `tømming sletter brukerens oppgaver og lar andres stå`() {
+        val finished = saveTask()
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("Tre kilder")
+        service().delegateTask(finished.id, "u1", baseContext())
+        val otherUsersTask = service().createTask("u2", "c2", "Vær", null, AgentRegistry.IDs.RESEARCH, false, null)
+
+        service().deleteTasks("u1")
+
+        assertEquals(listOf(otherUsersTask.id), taskRepository.findAll().map { it.id })
+        assertTrue(executionRepository.findAll().isEmpty())
+        verify(worker).forget(finished.id)
+    }
+
+    @Test
+    fun `oppgave som tømmes mens agenten jobber, gir ikke oppfølgingssvar`() {
+        val task = saveTask()
+        whenever(worker.run(any(), any(), any(), any())).thenAnswer {
+            service().deleteTasks("u1")
+            "Tre kilder"
+        }
+
+        assertThrows<IllegalArgumentException> { service().delegateTask(task.id, "u1", baseContext()) }
+
+        assertEquals(listOf("task.running"), taskEventTypes())
+        verifyNoInteractions(secretaryChatService)
+    }
+
+    @Test
+    fun `agenten starter ikke når oppgaven tømmes mens den står i kø`() {
+        val task = saveTask()
+        val busyExecutor = Executor { queuedWork ->
+            service().deleteTasks("u1")
+            queuedWork.run()
+        }
+
+        assertThrows<IllegalArgumentException> {
+            service(executor = busyExecutor).delegateTask(task.id, "u1", baseContext())
+        }
+
+        verify(worker, never()).run(any(), any(), any(), any())
+    }
+
+    @Test
+    fun `oppgave som tømmes mens sekretæren svarer, gir ikke oppfølgingssvar`() {
+        val task = saveTask(status = SecretaryTaskStatus.done)
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenAnswer {
+            service().deleteTasks("u1")
+            "Svar fra sekretæren"
+        }
+
+        followUpService.on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `oppgave som tømmes mens svaret venter på tur, når ikke sekretæren`() {
+        val task = saveTask(status = SecretaryTaskStatus.done)
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenAnswer { call ->
+            service().deleteTasks("u1")
+            call.getArgument<() -> String?>(1)()
+        }
+
+        followUpService.on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertTrue(events.isEmpty())
     }
 
     @Test
@@ -311,6 +384,16 @@ class SecretaryTaskServiceTest {
         assertEquals("Worker brukte for lang tid", stored.errorMessage)
         assertNull(stored.resultSummary)
         assertEquals(listOf("task.running", "task.failed"), taskEventTypes())
+    }
+
+    @Test
+    fun `feilmeldingen fra agenten logges ikke`(output: CapturedOutput) {
+        whenever(worker.run(any(), any(), any(), any())).thenThrow(IllegalStateException("gjengitt melding"))
+
+        service().delegateTask(saveTask().id, "u1", baseContext())
+
+        assertTrue(output.all.contains("IllegalStateException"))
+        assertFalse(output.all.contains("gjengitt melding"))
     }
 
     @Test

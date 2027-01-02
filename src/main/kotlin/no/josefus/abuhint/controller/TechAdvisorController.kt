@@ -80,7 +80,6 @@ class TechAdvisorController(
         @RequestBody message: ChatRequest,
     ): ResponseEntity<List<OpenAiCompatibleContentItem>> {
         val reply = chatService.processGeminiChat(
-            chatId,
             message.message,
             usageContext(chatId, "TECH_ADVISOR", clientPlatform),
         )
@@ -97,10 +96,12 @@ class TechAdvisorController(
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): SseEmitter {
-        return chatService.processGeminiChatStream(
-            chatId,
+        val reply = SseReply()
+        chatService.processGeminiChatStream(
             message.message,
             usageContext(chatId, "TECH_ADVISOR", clientPlatform),
+            reply,
         )
+        return reply.emitter
     }
 }

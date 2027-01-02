@@ -1,5 +1,7 @@
 package no.josefus.abuhint.familie
 
+import no.josefus.abuhint.conversation.InMemoryConversationLog
+import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.service.TokenUsageContextHolder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -15,6 +17,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import java.util.Optional
 
 class DeviceCalendarClientPlatformTest {
+    private val privacy = ScriptedPrivacy(InMemoryConversationLog(), enabled = false)
     private var registeredPlatform: String? = null
     private val assistant = mock<DeviceCalendarAssistant> {
         on { respond(any(), any()) } doAnswer {
@@ -26,7 +29,7 @@ class DeviceCalendarClientPlatformTest {
         on { findById(any()) } doReturn Optional.empty()
     }
     private val mvc = MockMvcBuilders
-        .standaloneSetup(DeviceCalendarChatController(DeviceCalendarChatService(assistant, sessions)))
+        .standaloneSetup(DeviceCalendarChatController(DeviceCalendarChatService(assistant, privacy.euAssistants, privacy.properties, sessions)))
         .build()
 
     @Test

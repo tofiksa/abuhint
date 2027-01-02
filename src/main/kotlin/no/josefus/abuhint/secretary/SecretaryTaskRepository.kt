@@ -15,6 +15,13 @@ interface SecretaryTaskRepository : JpaRepository<SecretaryTaskEntity, UUID> {
     fun findAllByChatIdOrderBySortOrderAsc(chatId: String): List<SecretaryTaskEntity>
     fun findAllByChatIdAndUserIdOrderBySortOrderAsc(chatId: String, userId: String): List<SecretaryTaskEntity>
     fun findByIdAndUserId(id: UUID, userId: String): SecretaryTaskEntity?
+    fun findAllByUserId(userId: String): List<SecretaryTaskEntity>
+
+    /** Databasen sletter også kjøringene og vedleggene til oppgavene. */
+    @Transactional
+    @Modifying
+    @Query("DELETE FROM SecretaryTaskEntity t WHERE t.userId = :userId")
+    fun deleteAllOf(@Param("userId") userId: String)
 
     /**
      * Atomic claim before delegation: only one caller can move a task into [SecretaryTaskStatus.delegated]

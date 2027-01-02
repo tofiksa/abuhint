@@ -7,13 +7,13 @@ Findings
 - Token budget: hard cap 8,192 tokens (approx via char/4 heuristic). Trimming iterates search results in returned order (likely by score) until budget is hit; no recency bias or deduping.
 - Context shape: builds a plain text block “Previous relevant conversation context:” with role-prefixed lines. No inline separators, citations, or metadata to help the model distinguish turns or freshness.
 - Memory store: `MessageWindowChatMemory` (max 100 messages) backed by Pinecone. Messages stored as `TYPE: content` embeddings without metadata (timestamp/index), making recency ordering impossible at retrieval time.
-- Cache reload path: `PineconeChatMemoryStore.loadRecentMessagesFromPinecone` still tries reflective `search(Embedding, Int, Double)`/`findRelevant`; this likely fails on the current store (only `search(EmbeddingSearchRequest)` exists), so caches may start empty after restart, hurting context depth.
+- After a restart the last 100 messages are read from the conversation log in the database (`ConversationMemory`), not from Pinecone.
 - Namespace risk: empty `chatId` falls back to shared `startup`, causing cross-talk between conversations and contaminating retrieval relevance.
 - Topical drift: `minScore=0.3` is permissive; with no deduplication or recency weighting, older but semantically similar content can crowd out recent turns.
 - No summarization: older context is not distilled, so long chats rely solely on top-k and budget trimming, risking loss of narrative continuity.
 
 Recommendations (prioritized)
-1) Fix reload/search compatibility: update `loadRecentMessagesFromPinecone` to use `EmbeddingSearchRequest` (same as main path) so caches repopulate and cold starts preserve memory.
+1) Done: memory survives restarts because it is loaded from the conversation log.
 2) Enforce unique namespaces: require non-empty `chatId`; reject or auto-generate per session instead of defaulting to `startup`.
 3) Add recency signal: store message metadata (timestamp/turn index) alongside text and include it in embeddings or metadata filtering; sort retrieval by score then recency before trimming.
 4) Improve token accounting: use model-aware tokenizer (e.g., tiktoken for OpenAI, Gemini tokenizer) to avoid under/over-trimming and set a safer budget (e.g., 4k–6k prompt tokens).

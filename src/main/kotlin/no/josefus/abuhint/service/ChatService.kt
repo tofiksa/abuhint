@@ -1,11 +1,19 @@
 package no.josefus.abuhint.service
 
+import no.josefus.abuhint.conversation.Assistant
+import no.josefus.abuhint.conversation.ConversationId
+import no.josefus.abuhint.conversation.ConversationTurns
+import no.josefus.abuhint.conversation.ReplyListener
+import no.josefus.abuhint.conversation.sendTo
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyRouter
+import no.josefus.abuhint.privacy.Route
+import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.TechAdvisorAssistant
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+import java.time.LocalDateTime
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 @Service
 class ChatService(
@@ -13,6 +21,10 @@ class ChatService(
     private val memoryContextService: MemoryContextService,
     @Qualifier("geminiTokenizer")
     private val geminiTokenizer: Tokenizer,
+    private val turns: ConversationTurns,
+    private val memoryStore: ConcretePineconeChatMemoryStore,
+    private val privacyRouter: PrivacyRouter,
+    private val euAssistants: EuAssistants,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(ChatService::class.java)
@@ -29,144 +41,112 @@ class ChatService(
                         msg.contains("temporarily unavailable", ignoreCase = true)
                 } ?: false
                 if (!isRetryable || attempt == maxAttempts) {
-                    log.error("LLM call failed after $attempt attempt(s): ${e.message}")
+                    // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+                    log.error("LLM call failed after $attempt attempt(s): ${e.javaClass.simpleName}")
                     throw e
                 }
                 val backoffMs = (1000L * attempt).coerceAtMost(4000L)
-                log.warn("LLM call failed (attempt $attempt/$maxAttempts), retrying in ${backoffMs}ms: ${e.message}")
+                log.warn("LLM call failed (attempt $attempt/$maxAttempts), retrying in ${backoffMs}ms: ${e.javaClass.simpleName}")
                 Thread.sleep(backoffMs)
             }
         }
         throw lastException!!
     }
 
-    fun processGeminiChat(chatId: String, userMessage: String, usageContext: TokenUsageContext): String {
-        val dateTime = java.time.LocalDateTime.now().toString()
-        val memoryKey = chatMemoryKey(usageContext.userId, chatId)
-        val uuid = UUID.randomUUID().toString()
-        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
+    /** Modellvalget følger hele turen, slik at et nytt forsøk ikke sender teksten til en annen modell. */
+    private class Turn(
+        val id: ConversationId,
+        val userMessage: String,
+        val usageContext: TokenUsageContext,
+        val route: Route,
+    )
 
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(usageContext)
-        val response = try {
-            retryLlmCall { geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime) }
-        } finally {
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
+    fun processGeminiChat(userMessage: String, usageContext: TokenUsageContext): String =
+        turns.run(conversationId(usageContext)) {
+            postProcessReply(askAssistant(checkedTurn(userMessage, usageContext)))
         }
-        return postProcessReply(response)
+
+    fun processGeminiChatStream(userMessage: String, usageContext: TokenUsageContext, listener: ReplyListener) {
+        turns.stream(conversationId(usageContext), listener) { turnListener ->
+            val turn = checkedTurn(userMessage, usageContext)
+            withTokenUsageContext(usageContext) {
+                assistant(turn)
+                    .chatStream(turn.id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap(turn))
+                    .sendTo(StreamWithFallback(turn, turnListener))
+            }
+        }
     }
 
-    fun getChatHistory(userId: String, chatId: String) =
-        memoryContextService.getChatHistory(chatMemoryKey(userId, chatId))
+    /** Svarer uten strømming når strømmen feiler før brukeren har fått noe tekst. */
+    private inner class StreamWithFallback(
+        private val turn: Turn,
+        private val listener: ReplyListener,
+    ) : ReplyListener {
 
-    fun processGeminiChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext): SseEmitter {
-        val memoryKey = chatMemoryKey(usageContext.userId, chatId)
-        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
-        val uuid = UUID.randomUUID().toString()
-        val dateTime = java.time.LocalDateTime.now().toString()
-        val emitter = SseEmitter(120_000L)
-        val cleanedUp = AtomicBoolean(false)
+        private var hasOutput = false
 
-        fun cleanup() {
-            if (!cleanedUp.compareAndSet(false, true)) return
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
+        override fun onToken(token: String) {
+            hasOutput = true
+            listener.onToken(token)
         }
 
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(usageContext)
-        val tokenStream = try {
-            geminiAssistant.chatStream(memoryKey, ctx.finalUserMessage, uuid, dateTime)
-        } catch (e: Exception) {
-            cleanup()
-            throw e
+        override fun onComplete(reply: String) {
+            remember(turn, reply)
+            listener.onComplete(reply)
         }
-        val fullResponse = StringBuilder()
-        val streamFinished = AtomicBoolean(false)
 
-        fun finishStream(body: () -> Unit) {
-            if (!streamFinished.compareAndSet(false, true)) return
+        override fun onError(error: Throwable) {
+            log.error("Strømmingen feilet for ${turn.usageContext.chatId}: ${error.javaClass.simpleName}")
+            if (!hasOutput) listener.onToken(fallbackReply(error))
+            listener.onComplete("")
+        }
+
+        private fun fallbackReply(error: Throwable): String =
             try {
-                body()
+                postProcessReply(askAssistant(turn))
             } catch (e: Exception) {
-                log.debug("Error finishing SSE stream for chatId=$chatId: ${e.message}")
-            } finally {
-                cleanup()
+                log.error("Reservesvaret feilet for ${turn.usageContext.chatId}: ${e.javaClass.simpleName}")
+                userFacingStreamError(error)
             }
-        }
-
-        fun runSyncFallback(): String {
-            ChatIdContextHolder.set(chatId)
-            TokenUsageContextHolder.set(usageContext)
-            return try {
-                retryLlmCall {
-                    geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime)
-                }
-            } finally {
-                ChatIdContextHolder.clear()
-                TokenUsageContextHolder.clear()
-            }
-        }
-
-        tokenStream
-            .onPartialResponse { token ->
-                try {
-                    fullResponse.append(token)
-                    emitter.send(SseEmitter.event().data(token))
-                } catch (e: Exception) {
-                    log.debug("Client disconnected during streaming: ${e.message}")
-                }
-            }
-            .onCompleteResponse { _ ->
-                finishStream {
-                    emitter.send(SseEmitter.event().data("[DONE]"))
-                    emitter.complete()
-                }
-            }
-            .onError { error ->
-                log.error("Streaming error for chatId=$chatId: ${error.javaClass.simpleName}: ${error.message}", error)
-                finishStream {
-                    when {
-                        fullResponse.isNotEmpty() -> {
-                            log.warn("Streaming ended with error after partial output for chatId=$chatId; closing stream")
-                        }
-                        else -> {
-                            try {
-                                val fallback = postProcessReply(runSyncFallback())
-                                emitter.send(SseEmitter.event().data(fallback))
-                            } catch (fallbackError: Exception) {
-                                log.error(
-                                    "Sync fallback failed for chatId=$chatId after stream error: ${fallbackError.message}",
-                                    fallbackError,
-                                )
-                                emitter.send(SseEmitter.event().data(userFacingStreamError(error)))
-                            }
-                        }
-                    }
-                    emitter.send(SseEmitter.event().data("[DONE]"))
-                    emitter.complete()
-                }
-            }
-        try {
-            tokenStream.start()
-        } catch (e: Exception) {
-            cleanup()
-            throw e
-        }
-
-        emitter.onCompletion { cleanup() }
-        emitter.onTimeout {
-            log.warn("SSE stream timed out for chatId=$chatId")
-            cleanup()
-        }
-        emitter.onError {
-            log.debug("SSE emitter error for chatId=$chatId: ${it.message}")
-            cleanup()
-        }
-
-        return emitter
     }
+
+    private fun askAssistant(turn: Turn): String {
+        val recap = recap(turn)
+        val reply = withTokenUsageContext(turn.usageContext) {
+            retryLlmCall {
+                assistant(turn).chat(turn.id.memoryId, turn.userMessage, UUID.randomUUID().toString(), now(), recap)
+            }
+        }
+        remember(turn, reply)
+        return reply
+    }
+
+    private fun conversationId(usageContext: TokenUsageContext) =
+        ConversationId(usageContext.userId, Assistant.ABDIKVERRULANT)
+
+    private fun checkedTurn(userMessage: String, usageContext: TokenUsageContext): Turn {
+        val id = conversationId(usageContext)
+        return Turn(id, userMessage, usageContext, privacyRouter.route(id, userMessage))
+    }
+
+    private fun assistant(turn: Turn): TechAdvisorAssistant =
+        when (turn.route) {
+            Route.ORDINARY -> geminiAssistant
+            Route.EU -> euAssistants.techAdvisor
+        }
+
+    // Minnesøket sender meldingen til OpenAI for embedding, så det gjelder bare godkjente turer.
+    private fun recap(turn: Turn): String =
+        when (turn.route) {
+            Route.ORDINARY -> memoryContextService.recap(turn.id.memoryId, turn.userMessage, geminiTokenizer)
+            Route.EU -> ""
+        }
+
+    private fun remember(turn: Turn, reply: String) {
+        if (turn.route == Route.ORDINARY) memoryStore.rememberTurn(turn.id.memoryId, turn.userMessage, reply)
+    }
+
+    private fun now(): String = LocalDateTime.now().toString()
 
     private fun userFacingStreamError(error: Throwable): String {
         val msg = error.message.orEmpty()

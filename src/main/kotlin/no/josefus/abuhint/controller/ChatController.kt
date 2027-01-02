@@ -7,10 +7,11 @@ import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
+import no.josefus.abuhint.conversation.Assistant
+import no.josefus.abuhint.conversation.ConversationLog
 import no.josefus.abuhint.dto.ChatHistoryResponse
 import no.josefus.abuhint.dto.TokenUsageBreakdownResponse
 import no.josefus.abuhint.dto.TokenUsageSummaryResponse
-import no.josefus.abuhint.service.ChatService
 import no.josefus.abuhint.service.TokenUsageBreakdown
 import no.josefus.abuhint.service.TokenUsageSummary
 import no.josefus.abuhint.service.TokenUsageStore
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.*
 @RestController
 @RequestMapping("/api/chat")
 class ChatController(
-    private val chatService: ChatService,
+    private val conversationLog: ConversationLog,
     private val tokenUsageStore: TokenUsageStore,
 ) {
     companion object {
@@ -39,7 +40,9 @@ class ChatController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        return chatHistoryResponse(chatId, chatService.getChatHistory(authenticatedUserId(), chatId), limit, offset)
+        // Abu-Hint og Abdikverrulant delte historikk før, og eldre klienter venter begge her.
+        val messages = conversationLog.history(authenticatedUserId(), Assistant.ABU_HINT, Assistant.ABDIKVERRULANT)
+        return chatHistoryResponse(chatId, messages, limit, offset)
     }
 
     @Operation(

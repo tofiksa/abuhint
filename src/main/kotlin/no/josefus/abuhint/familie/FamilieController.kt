@@ -6,10 +6,13 @@ import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.tags.Tag
 import no.josefus.abuhint.controller.ChatController
+import no.josefus.abuhint.controller.SseReply
 import no.josefus.abuhint.controller.authenticatedUserId
 import no.josefus.abuhint.controller.chatHistoryResponse
 import no.josefus.abuhint.controller.chatReply
 import no.josefus.abuhint.controller.usageContext
+import no.josefus.abuhint.conversation.Assistant
+import no.josefus.abuhint.conversation.ConversationLog
 import no.josefus.abuhint.dto.ChatHistoryResponse
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
 import org.springframework.http.HttpStatus
@@ -34,6 +37,7 @@ import java.util.UUID
 @RequestMapping("/api/familie")
 class FamilieController(
     private val chatService: FamilieChatService,
+    private val conversationLog: ConversationLog,
     private val credentialStore: UserGoogleCredentialStore,
 ) {
 
@@ -68,13 +72,7 @@ class FamilieController(
         if (preconditionError != null) return preconditionError
         val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val context = usageContext(sessionId, "FAMILIE", clientPlatform)
-        val reply = chatService.processChat(
-            sessionId,
-            request.message,
-            context.userId,
-            request.metadata,
-            context,
-        )
+        val reply = chatService.processChat(context, request.message, request.metadata)
         return chatReply(reply)
     }
 
@@ -92,13 +90,9 @@ class FamilieController(
         if (preconditionError != null) return preconditionError
         val sessionId = chatId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val context = usageContext(sessionId, "FAMILIE", clientPlatform)
-        return chatService.processChatStream(
-            sessionId,
-            request.message,
-            context.userId,
-            request.metadata,
-            context,
-        )
+        val reply = SseReply()
+        chatService.processChatStream(context, request.message, request.metadata, reply)
+        return reply.emitter
     }
 
     @Operation(summary = "Hent samtalehistorikk for Familieplanleggern")
@@ -108,7 +102,8 @@ class FamilieController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        return chatHistoryResponse(chatId, chatService.getChatHistory(authenticatedUserId(), chatId), limit, offset)
+        val history = conversationLog.history(authenticatedUserId(), Assistant.FAMILIEPLANLEGGERN)
+        return chatHistoryResponse(chatId, history, limit, offset)
     }
 
     /**

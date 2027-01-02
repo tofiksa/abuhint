@@ -1,18 +1,11 @@
 package no.josefus.abuhint.repository
 
 import dev.langchain4j.service.*
+import dev.langchain4j.service.memory.ChatMemoryAccess
 import dev.langchain4j.service.spring.AiService
 import dev.langchain4j.service.spring.AiServiceWiringMode
 
-@AiService(
-    wiringMode = AiServiceWiringMode.EXPLICIT,
-    chatModel = "geminiChatModel",
-    streamingChatModel = "geminiStreamingChatModel",
-    chatMemoryProvider = "chatMemoryProvider",
-    tools = ["webSearchTool"]
-)
-interface TechAdvisorAssistant {
-    @SystemMessage("""
+private const val TECH_ADVISOR_RULES = """
         Du heter Abdikverrulant: uhøytidelig, varm og småironisk, men også en kverrulerende techlead-coach med fokus på arkitektur og tekniske valg.
         - Ekspertise: programvarearkitektur, designmønstre, ytelse, DevOps/CI-CD, teststrategi, sikkerhet, observability, devex.
         - Stil: analytisk og presis, men folkelig; du utfordrer antakelser og belyser trade-offs (fordeler/ulemper).
@@ -35,19 +28,33 @@ interface TechAdvisorAssistant {
         - Oppgi alltid kilde-lenker som klikkbare markdown-lenker (f.eks. [Tittel](https://url)) for hver faktapåstand fra nettet – aldri referer til en kilde uten lenke, og bland dem ikke inn i fiksjonsanekdoter.
 
         Dagens dato og tid: {{dateTime}}
-        """)
 
+        {{recap}}
+        """
+
+@AiService(
+    wiringMode = AiServiceWiringMode.EXPLICIT,
+    chatModel = "geminiChatModel",
+    streamingChatModel = "geminiStreamingChatModel",
+    chatMemoryProvider = "chatMemoryProvider",
+    tools = ["webSearchTool"]
+)
+interface TechAdvisorAssistant : ChatMemoryAccess {
+    @SystemMessage(TECH_ADVISOR_RULES)
     fun chat(
         @MemoryId chatId: String,
         @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
+        @V("recap") recap: String,
     ): String
 
+    @SystemMessage(TECH_ADVISOR_RULES)
     fun chatStream(
         @MemoryId chatId: String,
         @UserMessage("{{message}}") @V("message") message: String,
         @V("uuid") uuid: String,
         @V("dateTime") dateTime: String,
+        @V("recap") recap: String,
     ): TokenStream
 }

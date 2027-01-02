@@ -13,7 +13,6 @@ import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.chat.request.ChatRequest
 import dev.langchain4j.model.chat.response.ChatResponse
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler
-import no.josefus.abuhint.service.MemoryContextResult
 import no.josefus.abuhint.service.MemoryContextService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -101,9 +100,7 @@ class SecretaryPhoneCalendarContractTest(@Autowired context: WebApplicationConte
     @BeforeEach
     fun setUp() {
         whenever(chatMemoryProvider.get(any())).doAnswer { MessageWindowChatMemory.withMaxMessages(20) }
-        whenever(memoryContextService.buildFinalUserMessage(any(), any(), any(), any())).doAnswer {
-            MemoryContextResult(effectiveChatId = it.getArgument(0), finalUserMessage = it.getArgument(1))
-        }
+        whenever(memoryContextService.recap(any(), any(), any(), any())).thenReturn("")
         whenever(chatModel.chat(any<ChatRequest>())).doAnswer { response(nextMessage(it.getArgument(0))) }
         whenever(streamingChatModel.chat(any<ChatRequest>(), any<StreamingChatResponseHandler>())).doAnswer {
             val handler = it.getArgument<StreamingChatResponseHandler>(1)
@@ -300,13 +297,16 @@ class SecretaryPhoneCalendarContractTest(@Autowired context: WebApplicationConte
     private fun List<String>.fieldOrNull(field: String): String? =
         firstOrNull { it.startsWith("$field:") }?.removePrefix("$field:")?.removePrefix(" ")
 
+    // Samtalen følger brukeren, så en ny bruker per kall holder testene fra hverandre.
+    private fun newUser() = user("bruker-${UUID.randomUUID()}")
+
     private fun chat(phoneCalendar: String?) = mockMvc.perform(
-        post("/api/secretary/chat?chatId=${UUID.randomUUID()}").with(user("bruker"))
+        post("/api/secretary/chat?chatId=${UUID.randomUUID()}").with(newUser())
             .contentType(MediaType.APPLICATION_JSON).content(body(phoneCalendar)),
     ).andExpect(status().isOk)
 
     private fun stream(phoneCalendar: String?): String = mockMvc.perform(
-        post("/api/secretary/chat/stream?chatId=${UUID.randomUUID()}").with(user("bruker"))
+        post("/api/secretary/chat/stream?chatId=${UUID.randomUUID()}").with(newUser())
             .accept(MediaType.TEXT_EVENT_STREAM).contentType(MediaType.APPLICATION_JSON).content(body(phoneCalendar)),
     ).andExpect(request().asyncStarted()).andReturn().response.getContentAsString(Charsets.UTF_8)
 
