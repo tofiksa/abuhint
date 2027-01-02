@@ -48,8 +48,9 @@ class PhoneCalendarTool {
             }
             PhoneCalendarAccess.Unavailable -> unavailable()
             is PhoneCalendarAccess.Shared -> {
-                turn.onCalendarUsed()
+                // Kalles etter oppslaget, fordi et ugyldig tidsrom ikke gir modellen noe innhold.
                 agenda(access, turn.zone, requireTime(from, turn.zone), requireTime(to, turn.zone))
+                    .also { turn.onCalendarUsed() }
             }
         }
     }

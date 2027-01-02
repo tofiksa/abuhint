@@ -5,6 +5,7 @@ import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
@@ -19,6 +20,8 @@ import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.PlatformTransactionManager
@@ -52,6 +55,7 @@ import kotlin.test.assertTrue
 ])
 // Ingen testtransaksjon: workeren kjører på egne tråder og må se det som er committet.
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@ExtendWith(OutputCaptureExtension::class)
 class SecretaryTaskServiceTest {
 
     @Autowired lateinit var taskRepository: SecretaryTaskRepository
@@ -380,6 +384,16 @@ class SecretaryTaskServiceTest {
         assertEquals("Worker brukte for lang tid", stored.errorMessage)
         assertNull(stored.resultSummary)
         assertEquals(listOf("task.running", "task.failed"), taskEventTypes())
+    }
+
+    @Test
+    fun `feilmeldingen fra agenten logges ikke`(output: CapturedOutput) {
+        whenever(worker.run(any(), any(), any(), any())).thenThrow(IllegalStateException("gjengitt melding"))
+
+        service().delegateTask(saveTask().id, "u1", baseContext())
+
+        assertTrue(output.all.contains("IllegalStateException"))
+        assertFalse(output.all.contains("gjengitt melding"))
     }
 
     @Test

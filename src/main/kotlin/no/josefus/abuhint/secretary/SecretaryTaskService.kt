@@ -322,7 +322,8 @@ class SecretaryTaskService(
     private fun complete(taskId: UUID, executionId: UUID, result: String?, throwable: Throwable?) {
         val error = throwable?.rootCause()
         if (error != null) {
-            log.error("Delegation failed for task {}", taskId, error)
+            // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+            log.error("Delegation failed for task {}: {}", taskId, error.javaClass.simpleName)
         }
         val errorMessage = when (error) {
             null -> null

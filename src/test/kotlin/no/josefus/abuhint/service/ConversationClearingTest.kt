@@ -20,6 +20,7 @@ import org.mockito.kotlin.whenever
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 class ConversationClearingTest {
     private val log = InMemoryConversationLog()
@@ -76,13 +77,14 @@ class ConversationClearingTest {
         val turn = CompletableFuture.runAsync {
             turns.run(abuHint) {
                 turnStarted.countDown()
-                finishTurn.await(5, TimeUnit.SECONDS)
+                assertTrue(finishTurn.await(5, TimeUnit.SECONDS))
                 log.append(abuHint, UserMessage.from("Sent svar"))
             }
         }
-        turnStarted.await(5, TimeUnit.SECONDS)
+        assertTrue(turnStarted.await(5, TimeUnit.SECONDS))
 
         val clear = CompletableFuture.runAsync { clearing.clear(abuHint) }
+        assertThrows<TimeoutException> { clear.get(200, TimeUnit.MILLISECONDS) }
         finishTurn.countDown()
         CompletableFuture.allOf(turn, clear).get(5, TimeUnit.SECONDS)
 

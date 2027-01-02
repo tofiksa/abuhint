@@ -14,15 +14,19 @@ import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.TechAdvisorAssistant
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@ExtendWith(OutputCaptureExtension::class)
 class ChatServiceTest {
 
     private val model = ScriptedModel()
@@ -85,6 +89,16 @@ class ChatServiceTest {
 
         assertEquals(listOf(""), listener.replies)
         assertTrue(listener.tokens.single().startsWith("Beklager"))
+    }
+
+    @Test
+    fun `feilmeldingen fra modellen logges ikke`(output: CapturedOutput) {
+        model.failure = RuntimeException("Avviste teksten: Kari har diabetes")
+
+        service().processGeminiChatStream("hei", usageContext("alice"), RecordingListener())
+
+        assertTrue("RuntimeException" in output.all)
+        assertFalse("Kari har diabetes" in output.all)
     }
 
     @Test

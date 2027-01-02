@@ -41,11 +41,12 @@ class ChatService(
                         msg.contains("temporarily unavailable", ignoreCase = true)
                 } ?: false
                 if (!isRetryable || attempt == maxAttempts) {
-                    log.error("LLM call failed after $attempt attempt(s): ${e.message}")
+                    // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+                    log.error("LLM call failed after $attempt attempt(s): ${e.javaClass.simpleName}")
                     throw e
                 }
                 val backoffMs = (1000L * attempt).coerceAtMost(4000L)
-                log.warn("LLM call failed (attempt $attempt/$maxAttempts), retrying in ${backoffMs}ms: ${e.message}")
+                log.warn("LLM call failed (attempt $attempt/$maxAttempts), retrying in ${backoffMs}ms: ${e.javaClass.simpleName}")
                 Thread.sleep(backoffMs)
             }
         }
@@ -95,7 +96,7 @@ class ChatService(
         }
 
         override fun onError(error: Throwable) {
-            log.error("Strømmingen feilet for ${turn.usageContext.chatId}: ${error.message}", error)
+            log.error("Strømmingen feilet for ${turn.usageContext.chatId}: ${error.javaClass.simpleName}")
             if (!hasOutput) listener.onToken(fallbackReply(error))
             listener.onComplete("")
         }
@@ -104,7 +105,7 @@ class ChatService(
             try {
                 postProcessReply(askAssistant(turn))
             } catch (e: Exception) {
-                log.error("Reservesvaret feilet for ${turn.usageContext.chatId}: ${e.message}", e)
+                log.error("Reservesvaret feilet for ${turn.usageContext.chatId}: ${e.javaClass.simpleName}")
                 userFacingStreamError(error)
             }
     }

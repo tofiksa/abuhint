@@ -28,7 +28,8 @@ class SseReply(private val attachments: () -> List<Any> = { emptyList() }) : Rep
     }
 
     override fun onError(error: Throwable) {
-        log.error("Strømmingen feilet", error)
+        // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+        log.error("Strømmingen feilet: {}", error.javaClass.simpleName)
         // Brukeren får en fast tekst, fordi feilen kan røpe hvilken modell som svarte.
         send {
             emitter.send(SseEmitter.event().data(ERROR_EVENT))

@@ -8,6 +8,7 @@ import no.josefus.abuhint.conversation.RecordingListener
 import no.josefus.abuhint.privacy.ScriptedPrivacy
 import no.josefus.abuhint.service.TokenUsageContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
@@ -16,8 +17,12 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 
+@ExtendWith(OutputCaptureExtension::class)
 class FamilieChatServiceTest {
 
     private val assistant: FamilieplanleggernAssistant = mock()
@@ -52,6 +57,16 @@ class FamilieChatServiceTest {
 
         verify(assistant).chat(eq("FAMILIEPLANLEGGERN:alice"), any(), any())
         verify(assistant).chat(eq("FAMILIEPLANLEGGERN:bob"), any(), any())
+    }
+
+    @Test
+    fun `feilmeldingen fra modellen logges ikke`(output: CapturedOutput) {
+        whenever(assistant.chat(any(), any(), any())).thenThrow(IllegalStateException("gjengitt melding"))
+
+        service.processChat(TokenUsageContext("alice", "chat-1", "FAMILIE", "web"), "hei", null)
+
+        assertTrue(output.all.contains("IllegalStateException"))
+        assertFalse(output.all.contains("gjengitt melding"))
     }
 
     @Test

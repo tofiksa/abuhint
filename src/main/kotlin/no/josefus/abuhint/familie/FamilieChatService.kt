@@ -45,7 +45,8 @@ class FamilieChatService(
                 }
             }
         } catch (e: Exception) {
-            log.error("Familieplanleggern chat failed for chatId={}: {}", usageContext.chatId, e.message, e)
+            // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+            log.error("Familieplanleggern chat failed for chatId={}: {}", usageContext.chatId, e.javaClass.simpleName)
             "Beklager, teknisk feil mot Familieplanleggern. Prøv igjen om litt."
         }
     }

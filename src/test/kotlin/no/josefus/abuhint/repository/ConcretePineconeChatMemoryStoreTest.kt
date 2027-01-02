@@ -13,6 +13,7 @@ import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import no.josefus.abuhint.configuration.LangChain4jConfiguration
 import no.josefus.abuhint.service.EmbeddingCache
+import no.josefus.abuhint.service.SimpleTokenizer
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatCode
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -114,6 +115,17 @@ class ConcretePineconeChatMemoryStoreTest {
     }
 
     @Test
+    fun `et glemt sammendrag hentes ikke fra mellomlageret`() {
+        val summary = PineconeStoredMessage.SUMMARY_PREFIX + " Bob vil bli bedre på tilbakemeldinger."
+        val store = memoryStore(RecordingEmbeddingStore(summary = summary))
+        assertThat(retrievedTexts(store)).contains(summary)
+
+        store.forget("ABU_HINT:bob")
+
+        assertThat(retrievedTexts(store)).doesNotContain(summary)
+    }
+
+    @Test
     fun `en bruker uten minne i Pinecone kan glemmes`() {
         val embeddingStore = RecordingEmbeddingStore(removeFailure = StatusRuntimeException(Status.NOT_FOUND))
 
@@ -128,6 +140,10 @@ class ConcretePineconeChatMemoryStoreTest {
             .isInstanceOf(StatusRuntimeException::class.java)
     }
 
+    private fun retrievedTexts(store: ConcretePineconeChatMemoryStore): List<String> =
+        store.retrieveFromPineconeWithTokenLimit("ABU_HINT:bob", "tilbakemelding", 1000, SimpleTokenizer())
+            .map { it.embedded().text() }
+
     private fun memoryStore(embeddingStore: EmbeddingStore<TextSegment>): ConcretePineconeChatMemoryStore {
         val embeddingModel = mock<EmbeddingModel> {
             on { embed(any<String>()) } doReturn Response.from(Embedding.from(floatArrayOf(1f)))
@@ -141,6 +157,7 @@ class ConcretePineconeChatMemoryStoreTest {
 
     private class RecordingEmbeddingStore(
         private val removeFailure: RuntimeException? = null,
+        private var summary: String? = null,
     ) : EmbeddingStore<TextSegment> {
         var lastRequest: EmbeddingSearchRequest? = null
         val embedded = mutableListOf<TextSegment>()
@@ -151,7 +168,7 @@ class ConcretePineconeChatMemoryStoreTest {
                 0.9,
                 "test-id",
                 request.queryEmbedding(),
-                TextSegment.from("USER: hi")
+                TextSegment.from(summary ?: "USER: hi")
             )
             return EmbeddingSearchResult(listOf(match))
         }
@@ -170,6 +187,7 @@ class ConcretePineconeChatMemoryStoreTest {
         override fun removeAll() {
             removeFailure?.let { throw it }
             embedded.clear()
+            summary = null
         }
 
         override fun addAll(embeddings: List<Embedding>): List<String> = emptyList()

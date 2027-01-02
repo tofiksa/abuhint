@@ -15,8 +15,8 @@ services:
 
       # ── Personvernsjekk (Sliplane, EU) ───────────────────────────────────────
       PRIVACY_CHECK_ENABLED: ${PRIVACY_CHECK_ENABLED:-false}
-      AI_SLIPLANE_API_KEY: ${AI_SLIPLANE_API_KEY:-}
-      AI_SLIPLANE_ABUHINT_CALENDAR: ${AI_SLIPLANE_ABUHINT_CALENDAR:-}
+      AI_SLIPLANE_API_KEY: ${AI_SLIPLANE_API_KEY:-${AI_SLIPLANE_ABUHINT_DEV:-}}
+      AI_SLIPLANE_ABUHINT_CALENDAR: ${AI_SLIPLANE_ABUHINT_CALENDAR:-${AI_SLIPLANE_ABUHINT_DEV:-}}
 
       # ── Pinecone ─────────────────────────────────────────────────────────────
       PINECONE_API_KEY: ${PINECONE_API_KEY}

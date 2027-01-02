@@ -32,5 +32,7 @@ class PrivacyRouter(
         return route
     }
 
-    fun lockToEu(id: ConversationId) = conversationLog.lockToEu(id)
+    fun lockToEu(id: ConversationId) {
+        if (properties.enabled) conversationLog.lockToEu(id)
+    }
 }

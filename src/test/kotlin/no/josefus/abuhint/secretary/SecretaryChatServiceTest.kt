@@ -230,6 +230,17 @@ class SecretaryChatServiceTest {
     }
 
     @Test
+    fun `avtaleforslag låser samtalen også når kalenderen ikke er delt`() {
+        privacy.classifier.replies += AiMessage.from("OK")
+        model.replies += callTool("proposePhoneCalendarEvent", PROPOSE_DENTIST)
+        model.replies += AiMessage.from("Her er et forslag.")
+
+        checkedService.chat(usageContext, "Foreslå tannlege", calendar("off"))
+
+        assertTrue(conversationLog.isLockedToEu(alice))
+    }
+
+    @Test
     fun `kalenderoppslag låser ikke samtalen når sjekken er av`() {
         model.replies += callTool("readPhoneCalendar", READ_JANUARY)
         model.replies += AiMessage.from("Du har ingen avtaler.")

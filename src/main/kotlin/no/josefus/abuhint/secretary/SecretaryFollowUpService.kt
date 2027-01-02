@@ -46,7 +46,8 @@ class SecretaryFollowUpService(
             log.warn("Could not check result of task {}; sending text without it", task.id)
             task.outcomeText()
         } catch (e: Exception) {
-            log.error("Secretary follow-up failed for task {}; sending fallback", task.id, e)
+            // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+            log.error("Secretary follow-up failed for task {}; sending fallback: {}", task.id, e.javaClass.simpleName)
             task.fallbackFollowUpText()
         }
 

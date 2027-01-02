@@ -75,17 +75,16 @@ class SecretaryTaskEntity(
 ) {
     fun hasResult(): Boolean = !resultSummary.isNullOrBlank() || !errorMessage.isNullOrBlank()
 
-    /** Oppgavesvaret slik sekretæren får det. */
+    /** Oppgavesvaret slik sekretæren får det. Begge felt er med, så personvernsjekken ser alt modellen kan lese. */
     fun resultNote(): String = buildString {
         appendLine(TASK_RESULT_MARKER)
         appendLine("Oppgave: $title")
-        if (status == SecretaryTaskStatus.failed) {
-            appendLine("Status: feilet")
-            appendLine("Feil: ${errorMessage ?: "ukjent feil"}")
-        } else {
-            appendLine("Status: ferdig")
-            appendLine("Resultat:")
-            appendLine(resultSummary.orEmpty())
+        appendLine("Status: $status")
+        if (!resultSummary.isNullOrBlank()) appendLine("Resultat:\n$resultSummary")
+        if (!errorMessage.isNullOrBlank()) {
+            appendLine("Feil: $errorMessage")
+        } else if (status == SecretaryTaskStatus.failed) {
+            appendLine("Feil: ukjent feil")
         }
     }.trim()
 

@@ -238,6 +238,16 @@ class PhoneCalendarToolTest {
         assertThat(turn.attachments).isEmpty()
     }
 
+    @Test
+    fun `ugyldig tidsrom regnes ikke som bruk av kalenderen`() {
+        var used = false
+        val turn = sharedCalendar(events = emptyList()).apply { onCalendarUsed = { used = true } }
+
+        assertThatThrownBy { read(turn, "i morgen", "2027-01-06T00:00:00") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(used).isFalse()
+    }
+
     private fun sharedCalendar(
         events: List<PhoneCalendarEventRequest>,
         timezone: String = "Europe/Oslo",

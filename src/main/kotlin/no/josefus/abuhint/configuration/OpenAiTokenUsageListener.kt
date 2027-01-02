@@ -79,6 +79,7 @@ class OpenAiTokenUsageListener(
 
     override fun onError(errorContext: ChatModelErrorContext) {
         val chatId = errorContext.attributes()[CHAT_ID_ATTR] as? String
-        log.warn("Chat model error for chatId={}: {}", chatId ?: "unknown", errorContext.error().message)
+        // Bare feiltypen logges, fordi feilmeldingen fra leverandøren kan gjengi teksten.
+        log.warn("Chat model error for chatId={}: {}", chatId ?: "unknown", errorContext.error().javaClass.simpleName)
     }
 }

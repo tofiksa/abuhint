@@ -103,4 +103,11 @@ class PrivacyRouterTest {
 
         assertThrows<PrivacyCheckFailedException> { router(classifier = slow).route(abuHint, "Hei") }
     }
+
+    @Test
+    fun `samtalen låses ikke når sjekken er av`() {
+        router(enabled = false).lockToEu(abuHint)
+
+        assertFalse(conversationLog.isLockedToEu(abuHint))
+    }
 }
