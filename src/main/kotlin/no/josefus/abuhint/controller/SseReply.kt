@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.MediaType
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 
+private const val ERROR_EVENT = """{"error": "Meldingen kunne ikke sendes. Prøv igjen om litt."}"""
+
 /** Sender svaret til klienten som Server-Sent Events. */
 class SseReply(private val attachments: () -> List<Any> = { emptyList() }) : ReplyListener {
 
@@ -26,9 +28,10 @@ class SseReply(private val attachments: () -> List<Any> = { emptyList() }) : Rep
     }
 
     override fun onError(error: Throwable) {
-        log.error("Strømmingen feilet: ${error.message}", error)
+        log.error("Strømmingen feilet", error)
+        // Brukeren får en fast tekst, fordi feilen kan røpe hvilken modell som svarte.
         send {
-            emitter.send(SseEmitter.event().data("{\"error\": \"${error.message}\"}"))
+            emitter.send(SseEmitter.event().data(ERROR_EVENT))
             emitter.completeWithError(error)
         }
     }

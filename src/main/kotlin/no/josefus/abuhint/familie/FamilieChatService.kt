@@ -1,12 +1,12 @@
 package no.josefus.abuhint.familie
 
-import no.josefus.abuhint.privacy.EuAssistants
-import no.josefus.abuhint.privacy.PrivacyProperties
 import no.josefus.abuhint.conversation.Assistant
 import no.josefus.abuhint.conversation.ConversationId
 import no.josefus.abuhint.conversation.ConversationTurns
 import no.josefus.abuhint.conversation.ReplyListener
 import no.josefus.abuhint.conversation.sendTo
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyProperties
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.withTokenUsageContext
 import org.slf4j.LoggerFactory

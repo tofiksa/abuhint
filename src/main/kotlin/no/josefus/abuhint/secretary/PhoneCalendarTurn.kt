@@ -19,8 +19,10 @@ internal const val MAX_TEXT_LENGTH = 500
 /**
  * Telefonkalenderen slik klienten sendte den med én melding. Den lever bare i minnet mens turen pågår.
  * Verktøyene legger vedlegg her, og kontrolleren sender dem til klienten etter svarteksten.
+ *
+ * [turnedOn] sier hva brukeren har valgt, også når [access] er utilgjengelig fordi tidsrommet mangler.
  */
-class PhoneCalendarTurn(val zone: ZoneId, val access: PhoneCalendarAccess) {
+class PhoneCalendarTurn(val zone: ZoneId, val access: PhoneCalendarAccess, val turnedOn: Boolean) {
     private val collected = CopyOnWriteArrayList<ChatAttachment>()
 
     val attachments: List<ChatAttachment> get() = collected.toList()
@@ -33,7 +35,7 @@ class PhoneCalendarTurn(val zone: ZoneId, val access: PhoneCalendarAccess) {
     companion object {
         fun from(request: PhoneCalendarRequest): PhoneCalendarTurn {
             val zone = zoneOrNull(request.timezone) ?: ZoneId.systemDefault()
-            return PhoneCalendarTurn(zone, access(request, zone))
+            return PhoneCalendarTurn(zone, access(request, zone), turnedOn = request.access == "on")
         }
 
         private fun access(request: PhoneCalendarRequest, zone: ZoneId): PhoneCalendarAccess {

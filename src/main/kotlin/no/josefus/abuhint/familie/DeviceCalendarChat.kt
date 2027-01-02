@@ -1,7 +1,5 @@
 package no.josefus.abuhint.familie
 
-import no.josefus.abuhint.privacy.EuAssistants
-import no.josefus.abuhint.privacy.PrivacyProperties
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import dev.langchain4j.service.SystemMessage
@@ -13,6 +11,8 @@ import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Service
 import no.josefus.abuhint.controller.ChatController
 import no.josefus.abuhint.controller.clientPlatformOrDefault
+import no.josefus.abuhint.privacy.EuAssistants
+import no.josefus.abuhint.privacy.PrivacyProperties
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.withTokenUsageContext
 import org.springframework.web.bind.annotation.*

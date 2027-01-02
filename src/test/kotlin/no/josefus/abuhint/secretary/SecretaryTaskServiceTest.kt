@@ -12,6 +12,7 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
@@ -292,6 +293,21 @@ class SecretaryTaskServiceTest {
 
         assertEquals(listOf("task.running"), taskEventTypes())
         verifyNoInteractions(secretaryChatService)
+    }
+
+    @Test
+    fun `agenten starter ikke når oppgaven tømmes mens den står i kø`() {
+        val task = saveTask()
+        val busyExecutor = Executor { queuedWork ->
+            service().deleteTasks("u1")
+            queuedWork.run()
+        }
+
+        assertThrows<IllegalArgumentException> {
+            service(executor = busyExecutor).delegateTask(task.id, "u1", baseContext())
+        }
+
+        verify(worker, never()).run(any(), any(), any(), any())
     }
 
     @Test

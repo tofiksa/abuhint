@@ -37,19 +37,9 @@ abstract class PineconeChatMemoryStore(
         .expireAfterAccess(2, TimeUnit.HOURS)
         .build<String, Int>()
 
-    /**
-     * Normalizes message type from LangChain4j format to our storage format.
-     * Examples: "USER_MESSAGE" -> "USER", "AI_MESSAGE" -> "AI", "SYSTEM_MESSAGE" -> "SYSTEM"
-     */
-    private fun normalizeMessageType(type: String): String {
-        return when {
-            type.uppercase().contains("USER") -> "USER"
-            type.uppercase().contains("AI") || type.uppercase().contains("ASSISTANT") -> "AI"
-            type.uppercase().contains("SYSTEM") -> "SYSTEM"
-            else -> type.uppercase()
-        }
-    }
-    
+    // En tur består bare av brukerens melding og svaret.
+    private fun messagePrefix(message: ChatMessage): String = if (message is UserMessage) "USER" else "AI"
+
     /** Gjør en ferdig tur søkbar. En feil her skal ikke ta fra brukeren svaret. */
     fun rememberTurn(memoryId: String, userMessage: String, reply: String) {
         try {
@@ -60,7 +50,7 @@ abstract class PineconeChatMemoryStore(
             memoryCache.put(memoryId, window)
 
             storeMessagesToPinecone(memoryId, turn, embeddingStore, embeddingModel)
-            maybeStoreSummary(memoryId, window, embeddingStore, embeddingModel, window.size)
+            maybeStoreSummary(memoryId, window, embeddingStore, embeddingModel)
         } catch (e: Exception) {
             logger.error("Failed to update chat memory in Pinecone: ${e.message}", e)
         }
@@ -106,8 +96,7 @@ abstract class PineconeChatMemoryStore(
                 }
 
                 // Format message text with type prefix for parsing later
-                // Normalize message type: "USER_MESSAGE" -> "USER", "AI_MESSAGE" -> "AI", etc.
-                val messageType = normalizeMessageType(message.type().toString())
+                val messageType = messagePrefix(message)
                 val formattedMessageText = "$messageType: $messageText"
                 val metadata = Metadata.from(
                     mapOf(
@@ -135,8 +124,8 @@ abstract class PineconeChatMemoryStore(
         messages: List<ChatMessage>,
         embeddingStore: dev.langchain4j.store.embedding.EmbeddingStore<TextSegment>,
         embeddingModel: dev.langchain4j.model.embedding.EmbeddingModel,
-        currentCount: Int
     ) {
+        val currentCount = messages.size
         val summaryThreshold = 50
         val keepRecent = 10
         val summaryStep = 25
@@ -175,7 +164,7 @@ abstract class PineconeChatMemoryStore(
         val parts = limited.mapNotNull { message ->
             val content = getMessageText(message).trim()
             if (content.isBlank()) return@mapNotNull null
-            val prefix = normalizeMessageType(message.type().toString())
+            val prefix = messagePrefix(message)
             "$prefix: ${content.take(200)}"
         }
         return parts.joinToString(" | ").take(1200)

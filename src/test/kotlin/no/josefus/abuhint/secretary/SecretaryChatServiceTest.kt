@@ -175,6 +175,15 @@ class SecretaryChatServiceTest {
     }
 
     @Test
+    fun `tur med kalendertilgang går til kalendermodellen også når tidsrommet mangler`() {
+        privacy.calendarModel.replies += AiMessage.from("Hei!")
+
+        assertEquals("Hei!", checkedService.chat(usageContext, "hei", calendar("on", from = null)))
+
+        assertTrue(privacy.classifier.requests.isEmpty() && model.requests.isEmpty())
+    }
+
+    @Test
     fun `strømmet tur i låst samtale bruker kalendermodellen når kalenderen er med`() {
         conversationLog.lockToEu(alice)
         privacy.calendarModel.replies += AiMessage.from("Du har tannlege.")
@@ -201,11 +210,11 @@ class SecretaryChatServiceTest {
         assertTrue(privacy.calendarModel.requests.isEmpty())
     }
 
-    private fun calendar(access: String) = PhoneCalendarTurn.from(
+    private fun calendar(access: String, from: String? = "2027-01-02T00:00:00+01:00") = PhoneCalendarTurn.from(
         PhoneCalendarRequest(
             access = access,
             timezone = "Europe/Oslo",
-            from = "2027-01-02T00:00:00+01:00",
+            from = from,
             to = "2027-02-02T00:00:00+01:00",
             events = emptyList(),
         ),

@@ -124,6 +124,7 @@ class SecretaryStreamingContextTest {
 
                 whenever(repository.markDelegatedIfIdle(any(), any())).thenReturn(1)
                 whenever(repository.findById(task.id)).thenReturn(Optional.of(task))
+                whenever(repository.existsById(task.id)).thenReturn(true)
                 val execution = argumentCaptor<TaskExecutionEntity>()
                 whenever(executionRepository.save(execution.capture())).thenAnswer { it.arguments[0] }
                 whenever(executionRepository.findById(any())).thenAnswer { Optional.of(execution.firstValue) }

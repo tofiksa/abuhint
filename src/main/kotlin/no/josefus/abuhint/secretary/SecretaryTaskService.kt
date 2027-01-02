@@ -302,14 +302,17 @@ class SecretaryTaskService(
             parentAgent = "SECRETARY",
         )
         return CompletableFuture.supplyAsync(
-            { workerExecutionService.run(execution.agentId, task.id, execution.brief, workerContext) },
+            {
+                check(taskRepository.existsById(task.id)) { "Oppgaven ble slettet før agenten startet" }
+                workerExecutionService.run(execution.agentId, task.id, execution.brief, workerContext)
+            },
             workerExecutor,
         )
             .orTimeout(properties.workerTimeoutMs, MILLISECONDS)
             .whenComplete { result, error -> complete(task.id, execution.id, result, error) }
     }
 
-    /** En agent som er i gang, avbrytes ikke, men resultatet forkastes når oppgaven er borte. */
+    /** En agent i kø starter ikke. En som er i gang, avbrytes ikke, men resultatet forkastes. */
     fun deleteTasks(userId: String) {
         val tasks = taskRepository.findAllByUserId(userId)
         taskRepository.deleteAllOf(userId)

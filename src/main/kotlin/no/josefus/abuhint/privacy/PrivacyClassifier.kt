@@ -83,7 +83,10 @@ class PrivacyClassifier(private val models: EuModels, private val properties: Pr
         conversation.joinToString("\n") { message ->
             when (message) {
                 is UserMessage -> "Bruker: ${message.singleText()}"
-                is AiMessage -> "Assistent: ${message.text().orEmpty()} ${message.toolExecutionRequests().joinToString { it.arguments().orEmpty() }}"
+                is AiMessage -> {
+                    val toolArguments = message.toolExecutionRequests().joinToString { it.arguments().orEmpty() }
+                    "Assistent: ${message.text().orEmpty()} $toolArguments"
+                }
                 is ToolExecutionResultMessage -> "Verktøy: ${message.text()}"
                 else -> ""
             }

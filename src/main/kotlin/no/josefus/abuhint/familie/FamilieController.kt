@@ -102,7 +102,8 @@ class FamilieController(
         @RequestParam(defaultValue = "50") limit: Int,
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<ChatHistoryResponse> {
-        return chatHistoryResponse(chatId, conversationLog.history(authenticatedUserId(), Assistant.FAMILIEPLANLEGGERN), limit, offset)
+        val history = conversationLog.history(authenticatedUserId(), Assistant.FAMILIEPLANLEGGERN)
+        return chatHistoryResponse(chatId, history, limit, offset)
     }
 
     /**

@@ -159,9 +159,9 @@ class SecretaryChatService(
             else -> euAssistants.secretary
         }
 
-    // Gjelder også en tom kalender. Uten gyldig tidsrom er avtalene forkastet, og da er det ingenting å skjerme.
+    // Gjelder også når kalenderen er tom eller tidsrommet mangler. Tilgangen alene avgjør at turen går til EU.
     private fun calendarShared(phoneCalendar: PhoneCalendarTurn?): Boolean =
-        phoneCalendar?.access is PhoneCalendarAccess.Shared
+        phoneCalendar?.turnedOn == true
 
     // Minnesøket sender meldingen til OpenAI for embedding, så det gjelder bare godkjente turer.
     private fun recap(route: Route, id: ConversationId, message: String): String =
