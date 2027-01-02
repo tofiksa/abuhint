@@ -173,7 +173,7 @@ class SecretaryTaskServiceTest {
 
         val message = delegateInBackground(task) { "Sol og 12 grader" }
 
-        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { contains("Sol og 12 grader") })
+        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { invoke()!!.contains("Sol og 12 grader") })
         assertEquals("Svar fra sekretæren", message.text)
         assertEquals(listOf(task.id.toString(), "c1", "u1"), listOf(message.taskId, message.chatId, message.userId))
         val view = snapshotTask()
@@ -189,7 +189,7 @@ class SecretaryTaskServiceTest {
 
         delegateInBackground(task) { error("Fant ingen kilder") }
 
-        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { contains("Fant ingen kilder") })
+        verify(secretaryChatService).answerTaskResult(argThat { userId == "u1" }, argThat { invoke()!!.contains("Fant ingen kilder") })
         assertEquals("Svar fra sekretæren", snapshotTask().followUpText)
     }
 
@@ -264,6 +264,60 @@ class SecretaryTaskServiceTest {
         val view = snapshotTask()
         assertEquals("Nå gikk det", view.followUpText)
         assertEquals(second.at, view.followUpAt)
+    }
+
+    @Test
+    fun `tømming sletter brukerens oppgaver og lar andres stå`() {
+        val finished = saveTask()
+        whenever(worker.run(any(), any(), any(), any())).thenReturn("Tre kilder")
+        service().delegateTask(finished.id, "u1", baseContext())
+        val otherUsersTask = service().createTask("u2", "c2", "Vær", null, AgentRegistry.IDs.RESEARCH, false, null)
+
+        service().deleteTasks("u1")
+
+        assertEquals(listOf(otherUsersTask.id), taskRepository.findAll().map { it.id })
+        assertTrue(executionRepository.findAll().isEmpty())
+        verify(worker).forget(finished.id)
+    }
+
+    @Test
+    fun `oppgave som tømmes mens agenten jobber, gir ikke oppfølgingssvar`() {
+        val task = saveTask()
+        whenever(worker.run(any(), any(), any(), any())).thenAnswer {
+            service().deleteTasks("u1")
+            "Tre kilder"
+        }
+
+        assertThrows<IllegalArgumentException> { service().delegateTask(task.id, "u1", baseContext()) }
+
+        assertEquals(listOf("task.running"), taskEventTypes())
+        verifyNoInteractions(secretaryChatService)
+    }
+
+    @Test
+    fun `oppgave som tømmes mens sekretæren svarer, gir ikke oppfølgingssvar`() {
+        val task = saveTask(status = SecretaryTaskStatus.done)
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenAnswer {
+            service().deleteTasks("u1")
+            "Svar fra sekretæren"
+        }
+
+        followUpService.on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `oppgave som tømmes mens svaret venter på tur, når ikke sekretæren`() {
+        val task = saveTask(status = SecretaryTaskStatus.done)
+        whenever(secretaryChatService.answerTaskResult(any(), any())).thenAnswer { call ->
+            service().deleteTasks("u1")
+            call.getArgument<() -> String?>(1)()
+        }
+
+        followUpService.on(SecretaryTaskBackgroundCompletedEvent(task.id, baseContext()))
+
+        assertTrue(events.isEmpty())
     }
 
     @Test

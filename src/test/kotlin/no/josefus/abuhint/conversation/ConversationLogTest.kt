@@ -56,6 +56,31 @@ class ConversationLogTest {
     }
 
     @Test
+    fun `tømming fjerner loggen og EU-låsen for bare én assistent`() {
+        listOf(aliceAbuHint, aliceAbdikverrulant, bobAbuHint).forEach {
+            log.append(it, UserMessage.from("Hei"))
+            log.lockToEu(it)
+        }
+
+        log.clear(aliceAbuHint)
+        restart()
+
+        assertTrue(log.recentMessages(aliceAbuHint).isEmpty())
+        assertFalse(log.isLockedToEu(aliceAbuHint))
+        listOf(aliceAbdikverrulant, bobAbuHint).forEach {
+            assertEquals(listOf(UserMessage.from("Hei")), log.recentMessages(it))
+            assertTrue(log.isLockedToEu(it))
+        }
+    }
+
+    @Test
+    fun `en samtale uten meldinger og lås kan tømmes`() {
+        log.clear(aliceAbuHint)
+
+        assertTrue(log.recentMessages(aliceAbuHint).isEmpty())
+    }
+
+    @Test
     fun `EU-låsen overlever omstart og gjelder bare én bruker og assistent`() {
         log.lockToEu(aliceAbuHint)
         log.lockToEu(aliceAbuHint)

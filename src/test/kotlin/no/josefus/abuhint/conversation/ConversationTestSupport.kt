@@ -31,6 +31,11 @@ class InMemoryConversationLog : ConversationLog(
     }
 
     override fun isLockedToEu(id: ConversationId): Boolean = id in locked
+
+    override fun clear(id: ConversationId) {
+        messages.remove(id)
+        locked -= id
+    }
 }
 
 /** Språkmodell som svarer med de forhåndsbestemte svarene, eller feiler med [failure]. */

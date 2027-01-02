@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClientException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 import java.util.concurrent.TimeoutException
 
@@ -23,7 +24,11 @@ class GlobalExceptionHandler {
 
     data class ErrorResponse(val error: String, val code: String)
 
-    @ExceptionHandler(IllegalArgumentException::class, MissingServletRequestParameterException::class)
+    @ExceptionHandler(
+        IllegalArgumentException::class,
+        MissingServletRequestParameterException::class,
+        MethodArgumentTypeMismatchException::class,
+    )
     fun handleBadRequest(ex: Exception): ResponseEntity<ErrorResponse> {
         log.warn("Bad request: {}", ex.message)
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)

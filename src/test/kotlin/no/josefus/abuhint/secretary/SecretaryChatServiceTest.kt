@@ -80,11 +80,19 @@ class SecretaryChatServiceTest {
     }
 
     @Test
+    fun `oppgave som er slettet mens svaret ventet på tur, skriver ikke til samtalen`() {
+        assertNull(service.answerTaskResult(usageContext) { null })
+
+        assertTrue(model.requests.isEmpty())
+        assertTrue(conversationLog.recentMessages(alice).isEmpty())
+    }
+
+    @Test
     fun `svar på en oppgave logges, men går verken til minnesøk eller Pinecone`() {
         model.replies += AiMessage.from("Det blir sol.")
         val note = "[Oppgaveresultat]\nOppgave: Vær"
 
-        assertEquals("Det blir sol.", service.answerTaskResult(usageContext, note))
+        assertEquals("Det blir sol.", service.answerTaskResult(usageContext) { note })
 
         assertEquals(
             listOf(UserMessage.from(note), AiMessage.from("Det blir sol.")),
@@ -302,7 +310,7 @@ class SecretaryChatServiceTest {
         privacy.classifier.replies += AiMessage.from("PRIVAT")
         privacy.euModel.replies += AiMessage.from("Her er svaret.")
 
-        assertEquals("Her er svaret.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nKari har diabetes"))
+        assertEquals("Her er svaret.", checkedService.answerTaskResult(usageContext) { "[Oppgaveresultat]\nKari har diabetes" })
 
         assertTrue(model.requests.isEmpty())
         assertTrue(conversationLog.isLockedToEu(alice))
@@ -313,7 +321,7 @@ class SecretaryChatServiceTest {
         privacy.classifier.replies += AiMessage.from("OK")
         model.replies += AiMessage.from("Det blir sol.")
 
-        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nSol"))
+        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext) { "[Oppgaveresultat]\nSol" })
 
         assertTrue(privacy.euModel.requests.isEmpty())
         verifyNoInteractions(memoryContext, pinecone)
@@ -324,7 +332,7 @@ class SecretaryChatServiceTest {
         conversationLog.lockToEu(alice)
         privacy.euModel.replies += AiMessage.from("Det blir sol.")
 
-        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext, "[Oppgaveresultat]\nSol"))
+        assertEquals("Det blir sol.", checkedService.answerTaskResult(usageContext) { "[Oppgaveresultat]\nSol" })
 
         assertTrue(model.requests.isEmpty())
     }

@@ -1,6 +1,7 @@
 package no.josefus.abuhint.repository
 
 import dev.langchain4j.service.*
+import dev.langchain4j.service.memory.ChatMemoryAccess
 import dev.langchain4j.service.spring.AiService
 import dev.langchain4j.service.spring.AiServiceWiringMode
 
@@ -11,7 +12,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode
     chatMemoryProvider = "chatMemoryProvider",
     tools = ["emailService", "powerPointTool", "powerPointEmailTool", "webSearchTool"]
 )
-interface LangChain4jAssistant {
+interface LangChain4jAssistant : ChatMemoryAccess {
     @SystemMessage("""
         Du heter Abu-hint: en uhøytidelig, varm og småironisk teamleder-coach for produktutvikling og teamdynamikk.
         - Hjelp med å lage planer, gi tilbakemelding og stille gode spørsmål som får meg til å tenke selv.

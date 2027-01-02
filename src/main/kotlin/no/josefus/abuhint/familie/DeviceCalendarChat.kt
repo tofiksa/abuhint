@@ -111,6 +111,7 @@ class DeviceCalendarChatService(
     private fun hash(value: String) = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
     private fun key(userId: String, chatId: String) = hash(json.writeValueAsString(listOf(userId, chatId)))
+    private fun lockFor(key: String) = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
 
     fun state(userId: String, chatId: String): DeviceTurnResponse {
         val entity = sessions.findById(key(userId, chatId)).orElse(null) ?: return DeviceTurnResponse()
@@ -127,7 +128,7 @@ class DeviceCalendarChatService(
         require((request.message != null) xor (request.result != null))
         val zone = ZoneId.of(request.timezone)
         val key = key(userId, chatId)
-        return synchronized(locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]) {
+        return synchronized(lockFor(key)) {
             val entity = sessions.findById(key).orElse(null) ?: DeviceCalendarSessionEntity(id = key)
             val session = if (entity.payload.isEmpty()) Session() else json.readValue<Session>(entity.payload)
             val requestHash = hash(json.writeValueAsString(request))
@@ -207,6 +208,12 @@ class DeviceCalendarChatService(
         }
     }
 
+    /** Sletter samtalen på serveren. Avtaler brukeren har lagret på telefonen, blir stående. */
+    fun clear(userId: String, chatId: String) {
+        val key = key(userId, chatId)
+        synchronized(lockFor(key)) { sessions.deleteById(key) }
+    }
+
     private fun rememberRequest(
         session: Session,
         requestId: String,
@@ -284,6 +291,12 @@ class DeviceCalendarChatController(private val service: DeviceCalendarChatServic
     @GetMapping("/{chatId}")
     fun state(@PathVariable chatId: String, principal: Principal) =
         ResponseEntity.ok(service.state(principal.name, chatId))
+
+    @DeleteMapping("/{chatId}")
+    fun clear(@PathVariable chatId: String, principal: Principal): ResponseEntity<Void> {
+        service.clear(principal.name, chatId)
+        return ResponseEntity.noContent().build()
+    }
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun invalidRequest() = ResponseEntity.badRequest().body(mapOf("error" to "Invalid or expired calendar operation"))

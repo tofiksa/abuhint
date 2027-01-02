@@ -9,6 +9,8 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
 import java.time.Instant
 
 @Entity
@@ -48,6 +50,11 @@ interface ConversationMessageRepository : JpaRepository<ConversationMessageEntit
     fun findTop100ByUserIdAndAssistantOrderByIdDesc(userId: String, assistant: Assistant): List<ConversationMessageEntity>
 
     fun findAllByUserIdAndAssistantInOrderById(userId: String, assistants: Collection<Assistant>): List<ConversationMessageEntity>
+
+    // Én setning i databasen – ellers ville hver melding blitt hentet og slettet for seg.
+    @Modifying
+    @Query("delete from ConversationMessageEntity m where m.userId = :userId and m.assistant = :assistant")
+    fun deleteAllOf(userId: String, assistant: Assistant)
 }
 
 interface ConversationLockRepository : JpaRepository<ConversationLockEntity, String>

@@ -6,6 +6,8 @@ import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import com.github.benmanes.caffeine.cache.Caffeine
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
 import no.josefus.abuhint.configuration.LangChain4jConfiguration
 import no.josefus.abuhint.service.EmbeddingCache
 import org.slf4j.LoggerFactory
@@ -62,6 +64,20 @@ abstract class PineconeChatMemoryStore(
         } catch (e: Exception) {
             logger.error("Failed to update chat memory in Pinecone: ${e.message}", e)
         }
+    }
+
+    /** Sletter alt som er husket. Feil går videre, så brukeren ikke får vite at noe er slettet når det ikke er det. */
+    open fun forget(memoryId: String) {
+        val embeddingStore = langChain4jConfiguration.embeddingStore(langChain4jConfiguration.embeddingModel(), memoryId)
+        try {
+            embeddingStore.removeAll()
+        } catch (e: StatusRuntimeException) {
+            // Navnerommet finnes ikke før den første turen er husket, og da er det ingenting å slette.
+            if (e.status.code != Status.Code.NOT_FOUND) throw e
+        }
+        memoryCache.invalidate(memoryId)
+        messageCounters.remove(memoryId)
+        summaryStoredUpTo.invalidate(memoryId)
     }
 
     /**

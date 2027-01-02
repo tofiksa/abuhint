@@ -309,6 +309,13 @@ class SecretaryTaskService(
             .whenComplete { result, error -> complete(task.id, execution.id, result, error) }
     }
 
+    /** En agent som er i gang, avbrytes ikke, men resultatet forkastes når oppgaven er borte. */
+    fun deleteTasks(userId: String) {
+        val tasks = taskRepository.findAllByUserId(userId)
+        taskRepository.deleteAllOf(userId)
+        tasks.forEach { workerExecutionService.forget(it.id) }
+    }
+
     private fun complete(taskId: UUID, executionId: UUID, result: String?, throwable: Throwable?) {
         val error = throwable?.rootCause()
         if (error != null) {
@@ -321,7 +328,8 @@ class SecretaryTaskService(
         }
         try {
             val saved = transactionTemplate.execute {
-                val task = reloadTask(taskId)
+                // Brukeren kan ha tømt samtalen mens agenten jobbet.
+                val task = taskRepository.findById(taskId).orElse(null) ?: return@execute null
                 // Et sent svar etter tidsavbrudd skal ikke overskrive at oppgaven allerede feilet.
                 if (task.status != SecretaryTaskStatus.running) return@execute null
                 if (errorMessage != null) {

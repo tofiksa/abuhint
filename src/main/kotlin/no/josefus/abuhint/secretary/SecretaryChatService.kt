@@ -56,9 +56,11 @@ class SecretaryChatService(
     }
 
     /** Svaret på en oppgave skal ikke til Pinecone, og et minnesøk ville skjult at meldingen er et oppgaveresultat. */
-    fun answerTaskResult(usageContext: TokenUsageContext, taskResultNote: String): String {
+    fun answerTaskResult(usageContext: TokenUsageContext, findTaskResultNote: () -> String?): String? {
         val id = conversationId(usageContext)
         return turns.run(id) {
+            // Oppgaven kan ha blitt slettet mens vi ventet på tur. Da skal ingenting skrives i den tømte samtalen.
+            val taskResultNote = findTaskResultNote() ?: return@run null
             val route = privacyRouter.route(id, taskResultNote)
             withTokenUsageContext(usageContext) {
                 try {

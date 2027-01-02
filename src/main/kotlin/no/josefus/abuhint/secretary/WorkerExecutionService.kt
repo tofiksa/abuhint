@@ -36,4 +36,11 @@ class WorkerExecutionService(
             }
         }
     }
+
+    /** Sletter det agentene husker fra oppgaven. */
+    fun forget(taskId: UUID) {
+        val memoryId = SecretaryChatIds.workerMemoryId(taskId.toString())
+        listOf(researchWorker, deliveryWorker, githubWorker, coachWorker, techWorker)
+            .forEach { it.evictChatMemory(memoryId) }
+    }
 }

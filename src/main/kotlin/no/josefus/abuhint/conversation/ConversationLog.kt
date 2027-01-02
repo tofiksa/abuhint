@@ -6,6 +6,7 @@ import dev.langchain4j.data.message.ChatMessageDeserializer
 import dev.langchain4j.data.message.ChatMessageSerializer
 import dev.langchain4j.data.message.UserMessage
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 
 /**
  * Samtaleloggen og EU-låsen i databasen. Feil fanges ikke her:
@@ -37,6 +38,13 @@ class ConversationLog(
     }
 
     fun isLockedToEu(id: ConversationId): Boolean = locks.existsById(id.memoryId)
+
+    /** Loggen og låsen slettes samlet, så en tømt samtale aldri blir stående med lås eller omvendt. */
+    @Transactional
+    fun clear(id: ConversationId) {
+        messages.deleteAllOf(id.userId, id.assistant)
+        locks.deleteById(id.memoryId)
+    }
 
     private fun toChatMessage(entity: ConversationMessageEntity) = ChatMessageDeserializer.messageFromJson(entity.message)
 }

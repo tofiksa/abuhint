@@ -4,6 +4,7 @@ import dev.langchain4j.service.MemoryId
 import dev.langchain4j.service.SystemMessage
 import dev.langchain4j.service.UserMessage
 import dev.langchain4j.service.V
+import dev.langchain4j.service.memory.ChatMemoryAccess
 import dev.langchain4j.service.spring.AiService
 import dev.langchain4j.service.spring.AiServiceWiringMode
 
@@ -14,7 +15,7 @@ import dev.langchain4j.service.spring.AiServiceWiringMode
     chatMemoryProvider = "chatMemoryProvider",
     tools = ["emailService", "powerPointTool", "powerPointEmailTool"],
 )
-interface DeliveryWorkerAssistant {
+interface DeliveryWorkerAssistant : ChatMemoryAccess {
 
     @SystemMessage(
         """

@@ -41,7 +41,7 @@ class SecretaryFollowUpService(
 
         val reply = try {
             // Et tomt svar sier ikke brukeren noe, så da brukes den faste teksten.
-            askSecretary(task, event.context).ifBlank { task.fallbackFollowUpText() }
+            (askSecretary(task, event.context) ?: return).ifBlank { task.fallbackFollowUpText() }
         } catch (e: PrivacyCheckFailedException) {
             log.warn("Could not check result of task {}; sending text without it", task.id)
             task.outcomeText()
@@ -53,6 +53,8 @@ class SecretaryFollowUpService(
         // Databasen og hendelsen må ha samme presisjon, ellers tror klienten at det er to ulike svar.
         val at = Instant.now().truncatedTo(ChronoUnit.MILLIS)
         try {
+            // Brukeren kan ha tømt samtalen mens svaret ble til.
+            if (!taskRepository.existsById(task.id)) return
             taskRepository.saveFollowUp(task.id, reply, at, finishedAt = task.updatedAt)
         } catch (e: Exception) {
             // Tilkoblede klienter får svaret likevel. Resten får det etter neste omstart, siden oppgaven fortsatt venter på svar.
@@ -69,7 +71,7 @@ class SecretaryFollowUpService(
         )
     }
 
-    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String =
+    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String? =
         secretaryChatService.answerTaskResult(
             baseContext.copy(
                 chatId = task.chatId,
@@ -77,6 +79,5 @@ class SecretaryFollowUpService(
                 assistant = "SECRETARY",
                 taskId = task.id.toString(),
             ),
-            task.resultNote(),
-        )
+        ) { taskRepository.findById(task.id).orElse(null)?.resultNote() }
 }

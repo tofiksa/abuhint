@@ -36,6 +36,7 @@ class SecretaryFollowUpServiceTest {
     fun `når oppgavesvaret ikke kan sjekkes, får brukeren en tekst uten innhold fra oppgaven`() {
         val task = task(SecretaryTaskStatus.done).apply { resultSummary = "Kari har diabetes" }
         whenever(repository.findById(task.id)).thenReturn(Optional.of(task))
+        whenever(repository.existsById(task.id)).thenReturn(true)
         whenever(secretaryChatService.answerTaskResult(any(), any())).thenThrow(PrivacyCheckFailedException())
 
         service.on(SecretaryTaskBackgroundCompletedEvent(task.id, context))

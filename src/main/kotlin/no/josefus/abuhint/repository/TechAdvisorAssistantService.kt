@@ -1,6 +1,7 @@
 package no.josefus.abuhint.repository
 
 import dev.langchain4j.service.*
+import dev.langchain4j.service.memory.ChatMemoryAccess
 import dev.langchain4j.service.spring.AiService
 import dev.langchain4j.service.spring.AiServiceWiringMode
 
@@ -38,7 +39,7 @@ private const val TECH_ADVISOR_RULES = """
     chatMemoryProvider = "chatMemoryProvider",
     tools = ["webSearchTool"]
 )
-interface TechAdvisorAssistant {
+interface TechAdvisorAssistant : ChatMemoryAccess {
     @SystemMessage(TECH_ADVISOR_RULES)
     fun chat(
         @MemoryId chatId: String,

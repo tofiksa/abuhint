@@ -36,4 +36,17 @@ class DeviceCalendarPersistenceTest {
         assertTrue(restarted.state("bob", "chat").messages.isEmpty())
         verify(assistant, times(1)).respond(any(), any())
     }
+
+    @Test fun `ny kalendersamtale sletter bare den forrige samtalen til samme bruker`() {
+        val assistant = mock<DeviceCalendarAssistant>()
+        whenever(assistant.respond(any(), any())).thenReturn(DeviceAgentDecision("Hei"))
+        val service = DeviceCalendarChatService(assistant, privacy.euAssistants, privacy.properties, repository)
+        listOf("alice", "bob").forEach { service.turn(it, "chat-2", DeviceTurnRequest("req-1", "Hei"), "android") }
+
+        service.clear("alice", "chat-2")
+        service.clear("alice", "finnes-ikke")
+
+        assertTrue(service.state("alice", "chat-2").messages.isEmpty())
+        assertEquals(2, service.state("bob", "chat-2").messages.size)
+    }
 }
