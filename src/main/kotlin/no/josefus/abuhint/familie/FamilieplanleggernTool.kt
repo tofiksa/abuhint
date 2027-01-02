@@ -7,6 +7,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import dev.langchain4j.agent.tool.P
 import dev.langchain4j.agent.tool.Tool
 import dev.langchain4j.agent.tool.ToolMemoryId
+import no.josefus.abuhint.conversation.ConversationId
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
@@ -31,7 +32,7 @@ import java.util.concurrent.TimeUnit
  *
  * Read-only operations (list) run immediately.
  *
- * User identity: [FamilieUserChatRegistry] keyed by chat memory id ([ToolMemoryId]), with
+ * User identity: the [ConversationId] in the chat memory id ([ToolMemoryId]), with
  * fallback to [SecurityContextHolder] for unit tests.
  */
 @Component
@@ -220,10 +221,9 @@ class FamilieplanleggernTool(
         json.writeValueAsString(mapOf("error" to "Ugyldig eller utløpt confirmationToken. Be brukeren bekrefte på nytt."))
 
     private fun resolveUserId(memoryId: String): String? {
-        if (memoryId.isNotBlank()) {
-            FamilieUserChatRegistry.userIdFor(memoryId)?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        return SecurityContextHolder.getContext().authentication?.name?.takeIf { it.isNotBlank() }
+        val userId = ConversationId.fromMemoryId(memoryId)?.userId
+            ?: SecurityContextHolder.getContext().authentication?.name
+        return userId?.takeIf { it.isNotBlank() }
     }
 
     private inline fun <R> withUser(memoryId: String, block: (String) -> R): String {

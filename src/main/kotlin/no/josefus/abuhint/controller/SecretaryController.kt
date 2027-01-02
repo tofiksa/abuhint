@@ -12,10 +12,6 @@ import no.josefus.abuhint.dto.ChatRequest
 import no.josefus.abuhint.dto.OpenAiCompatibleContentItem
 import no.josefus.abuhint.secretary.PhoneCalendarTurn
 import no.josefus.abuhint.secretary.SecretaryChatService
-import no.josefus.abuhint.secretary.SecretaryInvocationContext
-import no.josefus.abuhint.service.ChatIdContextHolder
-import no.josefus.abuhint.service.TokenUsageContextHolder
-import no.josefus.abuhint.service.chatMemoryKey
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
@@ -25,8 +21,6 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-import java.time.LocalDateTime
-import java.util.UUID
 
 @Tag(name = "Secretary")
 @RestController
@@ -34,8 +28,6 @@ import java.util.UUID
 class SecretaryController(
     private val secretaryChatService: SecretaryChatService,
 ) {
-
-    private val log = org.slf4j.LoggerFactory.getLogger(SecretaryController::class.java)
 
     @Operation(
         summary = "Send melding til sekretær-assistenten",
@@ -69,25 +61,12 @@ class SecretaryController(
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): ResponseEntity<List<Any>> {
-        val uuid = UUID.randomUUID().toString()
         val phoneCalendar = message.phoneCalendar?.let(PhoneCalendarTurn::from)
-        val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
-
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(ctx)
-        val reply = try {
-            secretaryChatService.chat(
-                chatMemoryKey(ctx.userId, chatId),
-                message.message,
-                uuid,
-                dateTime(phoneCalendar),
-                SecretaryInvocationContext.from(ctx, phoneCalendar),
-            )
-        } finally {
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
-        }
-
+        val reply = secretaryChatService.chat(
+            usageContext(chatId, "SECRETARY", clientPlatform),
+            message.message,
+            phoneCalendar,
+        )
         val text = OpenAiCompatibleContentItem(type = "text", text = reply)
         return ResponseEntity.ok(listOf(text) + phoneCalendar?.attachments.orEmpty())
     }
@@ -106,74 +85,14 @@ class SecretaryController(
         @RequestHeader(value = ChatController.CLIENT_PLATFORM_HEADER, required = false) clientPlatform: String? = null,
         @RequestBody message: ChatRequest,
     ): SseEmitter {
-        val uuid = UUID.randomUUID().toString()
         val phoneCalendar = message.phoneCalendar?.let(PhoneCalendarTurn::from)
-        val ctx = usageContext(chatId, "SECRETARY", clientPlatform)
-
-        val emitter = SseEmitter(120_000L)
-        val tokenStream = secretaryChatService.chatStream(
-            chatMemoryKey(ctx.userId, chatId),
+        val reply = SseReply { phoneCalendar?.attachments.orEmpty() }
+        secretaryChatService.chatStream(
+            usageContext(chatId, "SECRETARY", clientPlatform),
             message.message,
-            uuid,
-            dateTime(phoneCalendar),
-            SecretaryInvocationContext.from(ctx, phoneCalendar),
+            phoneCalendar,
+            reply,
         )
-
-        tokenStream
-            .onPartialResponse { token ->
-                try {
-                    emitter.send(SseEmitter.event().data(token))
-                } catch (e: Exception) {
-                    log.debug("Client disconnected during streaming: ${e.message}")
-                }
-            }
-            .onCompleteResponse { _ ->
-                try {
-                    // Vedleggene sendes først når hele teksten er ute, så de aldri bryter inn mellom tokens.
-                    phoneCalendar?.attachments?.forEach { attachment ->
-                        emitter.send(SseEmitter.event().name("attachment").data(attachment, MediaType.APPLICATION_JSON))
-                    }
-                    emitter.send(SseEmitter.event().data("[DONE]"))
-                    emitter.complete()
-                } catch (e: Exception) {
-                    log.debug("Error completing SSE stream: ${e.message}")
-                }
-            }
-            .onError { error ->
-                log.error("Secretary streaming error: ${error.message}", error)
-                try {
-                    emitter.send(SseEmitter.event().data("{\"error\": \"${error.message}\"}"))
-                    emitter.completeWithError(error)
-                } catch (e: Exception) {
-                    log.debug("Error sending error event: ${e.message}")
-                }
-            }
-
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(ctx)
-        try {
-            tokenStream.start()
-        } finally {
-            // Clear on the request thread, not on a later streaming callback thread.
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
-        }
-
-        emitter.onTimeout {
-            log.warn("Secretary SSE stream timed out for chatId=$chatId")
-        }
-        emitter.onError {
-            log.debug("Secretary SSE emitter error for chatId=$chatId: ${it.message}")
-        }
-
-        return emitter
+        return reply.emitter
     }
-
-    // Klientens klokke når den er kjent, slik at «i morgen» blir riktig dag for brukeren.
-    private fun dateTime(phoneCalendar: PhoneCalendarTurn?): String =
-        if (phoneCalendar == null) {
-            LocalDateTime.now().toString()
-        } else {
-            "${LocalDateTime.now(phoneCalendar.zone)} (${phoneCalendar.zone.id})"
-        }
 }

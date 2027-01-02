@@ -4,18 +4,8 @@ import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
-import dev.langchain4j.data.segment.TextSegment
-import dev.langchain4j.store.embedding.EmbeddingMatch
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import org.springframework.stereotype.Service
-
-data class MemoryContextResult(
-    /** Chat/memory id brukt for lagring og retrieval. */
-    val effectiveChatId: String,
-    /** Ferdig UserMessage-innhold sendt til LLM (inkl. kontekstprep). */
-    val finalUserMessage: String,
-    val retrievalMatches: Int = 0,
-)
 
 @Service
 class MemoryContextService(
@@ -24,49 +14,23 @@ class MemoryContextService(
 
     private val log = org.slf4j.LoggerFactory.getLogger(MemoryContextService::class.java)
 
-    /**
-     * Manual Pinecone retrieval + context prep (samme logikk som tidligere ChatService).
-     */
-    fun buildFinalUserMessage(
+    /** Tidligere relevante meldinger fra Pinecone, klare til å settes inn i instruksen. Tom uten treff. */
+    fun recap(
         memoryId: String,
         userMessage: String,
         tokenizer: Tokenizer,
         maxContextTokens: Int = 5000,
-    ): MemoryContextResult {
-        val relevantEmbeddingMatches = retrieveRelevantContext(memoryId, userMessage, maxContextTokens, tokenizer)
-        val relevantMessages = concretePineconeChatMemoryStore.parseResultsToMessages(relevantEmbeddingMatches)
-        val summarizedMessages = summarizeIfLong(relevantMessages, tokenizer, 20, 800)
+    ): String {
+        val matches = concretePineconeChatMemoryStore
+            .retrieveFromPineconeWithTokenLimit(memoryId, userMessage, maxContextTokens, tokenizer)
+        val relevantMessages = concretePineconeChatMemoryStore.parseResultsToMessages(matches)
         log.info("MemoryContext: retrieval matches={}", relevantMessages.size)
 
-        val enhancedMessage = formatMessagesToContext(summarizedMessages)
-        val totalTokensWithUser = tokenizer.estimateTokenCount(enhancedMessage) + tokenizer.estimateTokenCount(userMessage)
-
-        val finalMessage: String =
-            if (totalTokensWithUser > maxContextTokens) {
-                val trimmedMessages = trimToTokenLimit(relevantMessages, userMessage, maxContextTokens, tokenizer)
-                val trimmedContext = formatMessagesToContext(trimmedMessages)
-                "$trimmedContext\nUser: $userMessage"
-            } else {
-                "$enhancedMessage\nUser: $userMessage"
-            }
-
-        return MemoryContextResult(
-            effectiveChatId = memoryId,
-            finalUserMessage = finalMessage,
-            retrievalMatches = relevantMessages.size,
-        )
+        val recap = formatMessagesToContext(summarizeIfLong(relevantMessages, 20, 800))
+        val totalTokens = tokenizer.estimateTokenCount(recap) + tokenizer.estimateTokenCount(userMessage)
+        if (totalTokens <= maxContextTokens) return recap
+        return formatMessagesToContext(trimToTokenLimit(relevantMessages, userMessage, maxContextTokens, tokenizer))
     }
-
-    fun retrieveRelevantContext(
-        memoryId: String,
-        query: String,
-        maxTokens: Int,
-        tokenizer: Tokenizer,
-    ): List<EmbeddingMatch<TextSegment>> =
-        concretePineconeChatMemoryStore.retrieveFromPineconeWithTokenLimit(memoryId, query, maxTokens, tokenizer)
-
-    fun getChatHistory(memoryId: String): List<ChatMessage> =
-        concretePineconeChatMemoryStore.getMessages(memoryId)
 
     private fun getMessageText(message: ChatMessage): String = ChatMessageUtils.getMessageText(message)
 
@@ -82,13 +46,12 @@ class MemoryContextService(
                 is SystemMessage -> contextBuilder.append("System: $text\n")
             }
         }
-        contextBuilder.append("End of recap.\nCurrent conversation:\n")
+        contextBuilder.append("End of recap.\n")
         return contextBuilder.toString()
     }
 
     private fun summarizeIfLong(
         messages: List<ChatMessage>,
-        tokenizer: Tokenizer,
         keepRecent: Int,
         summaryCharLimit: Int,
     ): List<ChatMessage> {

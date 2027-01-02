@@ -1,11 +1,7 @@
 package no.josefus.abuhint.repository
 
-import dev.langchain4j.agent.tool.ToolExecutionRequest
 import dev.langchain4j.data.embedding.Embedding
 import dev.langchain4j.data.document.Metadata
-import dev.langchain4j.data.message.AiMessage
-import dev.langchain4j.data.message.ToolExecutionResultMessage
-import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.model.embedding.EmbeddingModel
 import dev.langchain4j.model.output.Response
@@ -92,7 +88,7 @@ class ConcretePineconeChatMemoryStoreTest {
     }
 
     @Test
-    fun `verktøyresultat med avtaler embeddes ikke, men svarteksten gjør det`() {
+    fun `spørsmålet og svaret embeddes når en tur huskes`() {
         val embeddingStore = RecordingEmbeddingStore()
         val embeddingModel = mock<EmbeddingModel> {
             on { embed(any<String>()) } doReturn Response.from(Embedding.from(floatArrayOf(1f)))
@@ -102,27 +98,11 @@ class ConcretePineconeChatMemoryStoreTest {
             on { embeddingStore(any(), any()) } doReturn embeddingStore
         }
         val store = ConcretePineconeChatMemoryStore(configuration, EmbeddingCache())
-        val readCalendar = ToolExecutionRequest.builder()
-            .id("call-1")
-            .name("readPhoneCalendar")
-            .arguments("""{"from":"2027-01-05T00:00:00","to":"2027-01-06T00:00:00"}""")
-            .build()
 
-        store.updateMessages(
-            "bruker:chat",
-            listOf(
-                UserMessage.from("Hva skjer tirsdag?"),
-                AiMessage.from(readCalendar),
-                ToolExecutionResultMessage.from(
-                    readCalendar,
-                    """{"status":"ok","events":[{"title":"Tannlege","location":"Storgata 1"}]}""",
-                ),
-                AiMessage.from("Du har én avtale tirsdag."),
-            ),
-        )
+        store.rememberTurn("ABU_HINT:bob", "Hva er god tilbakemelding?", "Den er konkret.")
 
         assertThat(embeddingStore.embedded.map { it.text() })
-            .containsExactly("USER: Hva skjer tirsdag?", "AI: Du har én avtale tirsdag.")
+            .containsExactly("USER: Hva er god tilbakemelding?", "AI: Den er konkret.")
     }
 
     private class RecordingEmbeddingStore : EmbeddingStore<TextSegment> {

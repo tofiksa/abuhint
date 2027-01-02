@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 class FamilieplanleggernToolTest {
 
     private companion object {
-        const val MEMORY_ID = "tool-test-memory-id"
+        const val MEMORY_ID = "FAMILIEPLANLEGGERN:user-1"
     }
 
     private val calendarClient: GoogleCalendarClient = mock()
@@ -37,7 +37,6 @@ class FamilieplanleggernToolTest {
 
     @BeforeEach
     fun setupAuth() {
-        FamilieUserChatRegistry.bind(MEMORY_ID, "user-1")
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("user-1", null, emptyList())
         whenever(credentialStore.load("user-1")).thenReturn(
@@ -55,7 +54,6 @@ class FamilieplanleggernToolTest {
 
     @AfterEach
     fun tearDown() {
-        FamilieUserChatRegistry.unbind(MEMORY_ID)
         SecurityContextHolder.clearContext()
     }
 
@@ -143,14 +141,11 @@ class FamilieplanleggernToolTest {
         )
         val token = extractToken(proposeResult)
 
-        FamilieUserChatRegistry.unbind(MEMORY_ID)
-        SecurityContextHolder.getContext().authentication =
-            UsernamePasswordAuthenticationToken("user-2", null, emptyList())
         whenever(credentialStore.load("user-2")).thenReturn(
             GoogleCredentials("user-2", "rt", "at", null, "scope", "b@x", "UTC")
         )
 
-        val confirmResult = tool.confirmCreateEvent(MEMORY_ID, token)
+        val confirmResult = tool.confirmCreateEvent("FAMILIEPLANLEGGERN:user-2", token)
 
         assertTrue(
             confirmResult.contains("ugyldig", ignoreCase = true) ||

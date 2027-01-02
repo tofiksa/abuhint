@@ -1,14 +1,16 @@
 package no.josefus.abuhint.service
 
 import dev.langchain4j.data.embedding.Embedding
+import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.store.embedding.EmbeddingMatch
 import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class MemoryContextServiceTest {
@@ -17,26 +19,22 @@ class MemoryContextServiceTest {
     private val service = MemoryContextService(memoryStore)
 
     @Test
-    fun `henter fra Pinecone selv når lokal cache er tom`() {
-        whenever(memoryStore.retrieveFromPineconeWithTokenLimit(any(), any(), any(), any()))
-            .thenReturn(emptyList())
-
-        service.retrieveRelevantContext("3:alice:chat-1", "husker du?", 1000, SimpleTokenizer())
-
-        verify(memoryStore).retrieveFromPineconeWithTokenLimit(any(), any(), any(), any())
-    }
-
-    @Test
-    fun `sekretærsti får semantisk kontekst i brukermeldingen`() {
+    fun `minnet inneholder tidligere relevante meldinger, men ikke den nye`() {
         val match = EmbeddingMatch(0.9, "id", Embedding.from(floatArrayOf(0.1f)), TextSegment.from("USER: tidligere tema"))
         whenever(memoryStore.retrieveFromPineconeWithTokenLimit(any(), any(), any(), any()))
             .thenReturn(listOf(match))
-        whenever(memoryStore.parseResultsToMessages(any()))
-            .thenReturn(listOf(dev.langchain4j.data.message.UserMessage("tidligere tema")))
+        whenever(memoryStore.parseResultsToMessages(any())).thenReturn(listOf(UserMessage("tidligere tema")))
 
-        val result = service.buildFinalUserMessage("alice", "hvordan går det?", SimpleTokenizer())
+        val recap = service.recap("ABU_HINT:alice", "hvordan går det?", SimpleTokenizer())
 
-        assertTrue(result.finalUserMessage.contains("tidligere tema"))
-        assertTrue(result.finalUserMessage.contains("hvordan går det?"))
+        assertTrue(recap.contains("User: tidligere tema"))
+        assertFalse(recap.contains("hvordan går det?"))
+    }
+
+    @Test
+    fun `minnet er tomt uten treff i Pinecone`() {
+        whenever(memoryStore.retrieveFromPineconeWithTokenLimit(any(), any(), any(), any())).thenReturn(emptyList())
+
+        assertEquals("", service.recap("ABU_HINT:alice", "husker du?", SimpleTokenizer()))
     }
 }

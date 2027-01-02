@@ -1,6 +1,6 @@
 package no.josefus.abuhint.controller
 
-import no.josefus.abuhint.service.ChatService
+import no.josefus.abuhint.conversation.ConversationLog
 import no.josefus.abuhint.service.TokenUsageBreakdown
 import no.josefus.abuhint.service.TokenUsageSummary
 import no.josefus.abuhint.service.TokenUsageStore
@@ -16,9 +16,9 @@ import kotlin.test.assertEquals
 
 class ChatControllerUsageContextTest {
 
-    private val chatService: ChatService = mock()
+    private val conversationLog: ConversationLog = mock()
     private val tokenUsageStore: TokenUsageStore = mock()
-    private val controller = ChatController(chatService, tokenUsageStore)
+    private val controller = ChatController(conversationLog, tokenUsageStore)
 
     @BeforeEach
     fun auth() {

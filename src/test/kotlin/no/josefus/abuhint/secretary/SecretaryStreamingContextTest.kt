@@ -13,11 +13,10 @@ import dev.langchain4j.model.chat.response.ChatResponse
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler
 import dev.langchain4j.service.AiServices
 import dev.langchain4j.service.tool.DefaultToolExecutor
+import no.josefus.abuhint.conversation.ConversationTurns
 import no.josefus.abuhint.agent.AgentRegistry
 import no.josefus.abuhint.controller.SecretaryController
 import no.josefus.abuhint.repository.SecretaryAssistant
-import no.josefus.abuhint.service.ChatIdContextHolder
-import no.josefus.abuhint.service.MemoryContextResult
 import no.josefus.abuhint.service.MemoryContextService
 import no.josefus.abuhint.service.SimpleTokenizer
 import no.josefus.abuhint.service.TokenUsageContext
@@ -26,7 +25,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
-import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -83,7 +82,6 @@ class SecretaryStreamingContextTest {
     @AfterEach
     fun cleanup() {
         SecurityContextHolder.clearContext()
-        ChatIdContextHolder.clear()
         TokenUsageContextHolder.clear()
     }
 
@@ -154,7 +152,6 @@ class SecretaryStreamingContextTest {
 
         controller.chatStream("chat-a", "android", UserChatRequest("Hei"))
 
-        assertNull(ChatIdContextHolder.get())
         assertNull(TokenUsageContextHolder.get())
     }
 
@@ -186,7 +183,6 @@ class SecretaryStreamingContextTest {
         assertEquals("user-sync", created.firstValue.userId)
         assertEquals("chat-sync", created.firstValue.chatId)
         assertNull(TokenUsageContextHolder.get())
-        assertNull(ChatIdContextHolder.get())
     }
 
     @Test
@@ -208,7 +204,7 @@ class SecretaryStreamingContextTest {
         secretaryController(recordingAssistant).chat("alice", "web", UserChatRequest("Hei"))
         secretaryController(recordingAssistant).chatStream("alice", "web", UserChatRequest("Hei"))
 
-        assertEquals(setOf<Any>("3:bob:alice"), memoryIds.toSet())
+        assertEquals(setOf<Any>("ABU_HINT:bob"), memoryIds.toSet())
     }
 
     @Test
@@ -281,15 +277,10 @@ class SecretaryStreamingContextTest {
     private fun response(message: AiMessage): ChatResponse = ChatResponse.builder().aiMessage(message).build()
 
     private fun secretaryController(assistant: SecretaryAssistant): SecretaryController {
-        val memoryContext = mock<MemoryContextService> {
-            on { buildFinalUserMessage(any(), any(), any(), any()) } doAnswer { invocation ->
-                MemoryContextResult(
-                    effectiveChatId = invocation.getArgument(0),
-                    finalUserMessage = invocation.getArgument(1),
-                )
-            }
-        }
-        return SecretaryController(SecretaryChatService(assistant, memoryContext, SimpleTokenizer()))
+        val memoryContext = mock<MemoryContextService> { on { recap(any(), any(), any(), any()) } doReturn "" }
+        return SecretaryController(
+            SecretaryChatService(assistant, memoryContext, SimpleTokenizer(), ConversationTurns(), mock()),
+        )
     }
 }
 

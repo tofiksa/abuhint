@@ -1,15 +1,12 @@
 package no.josefus.abuhint.secretary
 
-import no.josefus.abuhint.service.ChatIdContextHolder
+import no.josefus.abuhint.conversation.TASK_RESULT_MARKER
 import no.josefus.abuhint.service.TokenUsageContext
-import no.josefus.abuhint.service.TokenUsageContextHolder
-import no.josefus.abuhint.service.chatMemoryKey
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -69,33 +66,19 @@ class SecretaryFollowUpService(
         )
     }
 
-    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String {
-        val ctx = baseContext.copy(
-            chatId = task.chatId,
-            userId = task.userId,
-            assistant = "SECRETARY",
-            taskId = task.id.toString(),
+    private fun askSecretary(task: SecretaryTaskEntity, baseContext: TokenUsageContext): String =
+        secretaryChatService.answerTaskResult(
+            baseContext.copy(
+                chatId = task.chatId,
+                userId = task.userId,
+                assistant = "SECRETARY",
+                taskId = task.id.toString(),
+            ),
+            resultNote(task),
         )
-        val prevChat = ChatIdContextHolder.get()
-        val prevUsage = TokenUsageContextHolder.get()
-        ChatIdContextHolder.set(task.chatId)
-        TokenUsageContextHolder.set(ctx)
-        return try {
-            secretaryChatService.chatWithTaskResult(
-                chatMemoryKey(task.userId, task.chatId),
-                resultNote(task),
-                UUID.randomUUID().toString(),
-                LocalDateTime.now().toString(),
-                SecretaryInvocationContext.from(ctx),
-            )
-        } finally {
-            if (prevChat != null) ChatIdContextHolder.set(prevChat) else ChatIdContextHolder.clear()
-            if (prevUsage != null) TokenUsageContextHolder.set(prevUsage) else TokenUsageContextHolder.clear()
-        }
-    }
 
     private fun resultNote(task: SecretaryTaskEntity): String = buildString {
-        appendLine("[Oppgaveresultat]")
+        appendLine(TASK_RESULT_MARKER)
         appendLine("Oppgave: ${task.title}")
         if (task.status == SecretaryTaskStatus.failed) {
             appendLine("Status: feilet")

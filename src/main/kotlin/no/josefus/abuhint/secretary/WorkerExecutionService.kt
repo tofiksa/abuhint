@@ -6,9 +6,8 @@ import no.josefus.abuhint.repository.GithubWorkerAssistant
 import no.josefus.abuhint.repository.LangChain4jAssistant
 import no.josefus.abuhint.repository.ResearchWorkerAssistant
 import no.josefus.abuhint.repository.TechAdvisorAssistant
-import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageContext
-import no.josefus.abuhint.service.TokenUsageContextHolder
+import no.josefus.abuhint.service.withTokenUsageContext
 import org.springframework.stereotype.Service
 import java.time.LocalDateTime
 import java.util.UUID
@@ -26,43 +25,15 @@ class WorkerExecutionService(
         val memoryId = SecretaryChatIds.workerMemoryId(taskId.toString())
         val uuid = UUID.randomUUID().toString()
         val dateTime = LocalDateTime.now().toString()
-        return withWorkerThreadLocals(memoryId, context) {
+        return withTokenUsageContext(context) {
             when (agentId) {
                 AgentRegistry.IDs.RESEARCH -> researchWorker.executeBrief(memoryId, brief, uuid, dateTime)
                 AgentRegistry.IDs.DELIVERY -> deliveryWorker.executeBrief(memoryId, brief, uuid, dateTime)
                 AgentRegistry.IDs.GITHUB -> githubWorker.executeBrief(memoryId, brief, uuid, dateTime)
                 AgentRegistry.IDs.COACH -> coachWorker.chat(memoryId, brief, uuid, dateTime)
-                AgentRegistry.IDs.TECH -> techWorker.chat(memoryId, brief, uuid, dateTime)
+                AgentRegistry.IDs.TECH -> techWorker.chat(memoryId, brief, uuid, dateTime, recap = "")
                 else -> throw IllegalArgumentException("Unhandled agent: $agentId")
             }
-        }
-    }
-
-    /**
-     * Ensures secretary (or caller) ChatId/token usage survives nested worker calls LangChain clears.
-     */
-    private fun <T> withWorkerThreadLocals(workerMemoryId: String, workerCtx: TokenUsageContext, block: () -> T): T {
-        val prevChat = ChatIdContextHolder.get()
-        val prevUsage = TokenUsageContextHolder.get()
-        try {
-            ChatIdContextHolder.set(workerMemoryId)
-            TokenUsageContextHolder.set(workerCtx)
-            return block()
-        } finally {
-            restore(prevChat, prevUsage)
-        }
-    }
-
-    private fun restore(prevChat: String?, prevUsage: TokenUsageContext?) {
-        if (prevChat != null) {
-            ChatIdContextHolder.set(prevChat)
-        } else {
-            ChatIdContextHolder.clear()
-        }
-        if (prevUsage != null) {
-            TokenUsageContextHolder.set(prevUsage)
-        } else {
-            TokenUsageContextHolder.clear()
         }
     }
 }

@@ -1,11 +1,16 @@
 package no.josefus.abuhint.service
 
+import no.josefus.abuhint.conversation.Assistant
+import no.josefus.abuhint.conversation.ConversationId
+import no.josefus.abuhint.conversation.ConversationTurns
+import no.josefus.abuhint.conversation.ReplyListener
+import no.josefus.abuhint.conversation.sendTo
+import no.josefus.abuhint.repository.ConcretePineconeChatMemoryStore
 import no.josefus.abuhint.repository.TechAdvisorAssistant
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+import java.time.LocalDateTime
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 @Service
 class ChatService(
@@ -13,6 +18,8 @@ class ChatService(
     private val memoryContextService: MemoryContextService,
     @Qualifier("geminiTokenizer")
     private val geminiTokenizer: Tokenizer,
+    private val turns: ConversationTurns,
+    private val memoryStore: ConcretePineconeChatMemoryStore,
 ) {
 
     private val log = org.slf4j.LoggerFactory.getLogger(ChatService::class.java)
@@ -40,133 +47,75 @@ class ChatService(
         throw lastException!!
     }
 
-    fun processGeminiChat(chatId: String, userMessage: String, usageContext: TokenUsageContext): String {
-        val dateTime = java.time.LocalDateTime.now().toString()
-        val memoryKey = chatMemoryKey(usageContext.userId, chatId)
-        val uuid = UUID.randomUUID().toString()
-        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
-
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(usageContext)
-        val response = try {
-            retryLlmCall { geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime) }
-        } finally {
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
-        }
-        return postProcessReply(response)
+    fun processGeminiChat(userMessage: String, usageContext: TokenUsageContext): String {
+        val id = conversationId(usageContext)
+        return turns.run(id) { postProcessReply(askAssistant(id, userMessage, usageContext)) }
     }
 
-    fun getChatHistory(userId: String, chatId: String) =
-        memoryContextService.getChatHistory(chatMemoryKey(userId, chatId))
+    fun processGeminiChatStream(userMessage: String, usageContext: TokenUsageContext, listener: ReplyListener) {
+        val id = conversationId(usageContext)
+        turns.stream(id, listener) { turn ->
+            withTokenUsageContext(usageContext) {
+                geminiAssistant
+                    .chatStream(id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap(id, userMessage))
+                    .sendTo(StreamWithFallback(id, userMessage, usageContext, turn))
+            }
+        }
+    }
 
-    fun processGeminiChatStream(chatId: String, userMessage: String, usageContext: TokenUsageContext): SseEmitter {
-        val memoryKey = chatMemoryKey(usageContext.userId, chatId)
-        val ctx = memoryContextService.buildFinalUserMessage(memoryKey, userMessage, geminiTokenizer)
-        val uuid = UUID.randomUUID().toString()
-        val dateTime = java.time.LocalDateTime.now().toString()
-        val emitter = SseEmitter(120_000L)
-        val cleanedUp = AtomicBoolean(false)
+    /** Svarer uten strømming når strømmen feiler før brukeren har fått noe tekst. */
+    private inner class StreamWithFallback(
+        private val id: ConversationId,
+        private val userMessage: String,
+        private val usageContext: TokenUsageContext,
+        private val turn: ReplyListener,
+    ) : ReplyListener {
 
-        fun cleanup() {
-            if (!cleanedUp.compareAndSet(false, true)) return
-            ChatIdContextHolder.clear()
-            TokenUsageContextHolder.clear()
+        private var hasOutput = false
+
+        override fun onToken(token: String) {
+            hasOutput = true
+            turn.onToken(token)
         }
 
-        ChatIdContextHolder.set(chatId)
-        TokenUsageContextHolder.set(usageContext)
-        val tokenStream = try {
-            geminiAssistant.chatStream(memoryKey, ctx.finalUserMessage, uuid, dateTime)
-        } catch (e: Exception) {
-            cleanup()
-            throw e
+        override fun onComplete(reply: String) {
+            memoryStore.rememberTurn(id.memoryId, userMessage, reply)
+            turn.onComplete(reply)
         }
-        val fullResponse = StringBuilder()
-        val streamFinished = AtomicBoolean(false)
 
-        fun finishStream(body: () -> Unit) {
-            if (!streamFinished.compareAndSet(false, true)) return
+        override fun onError(error: Throwable) {
+            log.error("Strømmingen feilet for ${usageContext.chatId}: ${error.message}", error)
+            if (!hasOutput) turn.onToken(fallbackReply(error))
+            turn.onComplete("")
+        }
+
+        private fun fallbackReply(error: Throwable): String =
             try {
-                body()
+                postProcessReply(askAssistant(id, userMessage, usageContext))
             } catch (e: Exception) {
-                log.debug("Error finishing SSE stream for chatId=$chatId: ${e.message}")
-            } finally {
-                cleanup()
+                log.error("Reservesvaret feilet for ${usageContext.chatId}: ${e.message}", e)
+                userFacingStreamError(error)
             }
-        }
-
-        fun runSyncFallback(): String {
-            ChatIdContextHolder.set(chatId)
-            TokenUsageContextHolder.set(usageContext)
-            return try {
-                retryLlmCall {
-                    geminiAssistant.chat(memoryKey, ctx.finalUserMessage, uuid, dateTime)
-                }
-            } finally {
-                ChatIdContextHolder.clear()
-                TokenUsageContextHolder.clear()
-            }
-        }
-
-        tokenStream
-            .onPartialResponse { token ->
-                try {
-                    fullResponse.append(token)
-                    emitter.send(SseEmitter.event().data(token))
-                } catch (e: Exception) {
-                    log.debug("Client disconnected during streaming: ${e.message}")
-                }
-            }
-            .onCompleteResponse { _ ->
-                finishStream {
-                    emitter.send(SseEmitter.event().data("[DONE]"))
-                    emitter.complete()
-                }
-            }
-            .onError { error ->
-                log.error("Streaming error for chatId=$chatId: ${error.javaClass.simpleName}: ${error.message}", error)
-                finishStream {
-                    when {
-                        fullResponse.isNotEmpty() -> {
-                            log.warn("Streaming ended with error after partial output for chatId=$chatId; closing stream")
-                        }
-                        else -> {
-                            try {
-                                val fallback = postProcessReply(runSyncFallback())
-                                emitter.send(SseEmitter.event().data(fallback))
-                            } catch (fallbackError: Exception) {
-                                log.error(
-                                    "Sync fallback failed for chatId=$chatId after stream error: ${fallbackError.message}",
-                                    fallbackError,
-                                )
-                                emitter.send(SseEmitter.event().data(userFacingStreamError(error)))
-                            }
-                        }
-                    }
-                    emitter.send(SseEmitter.event().data("[DONE]"))
-                    emitter.complete()
-                }
-            }
-        try {
-            tokenStream.start()
-        } catch (e: Exception) {
-            cleanup()
-            throw e
-        }
-
-        emitter.onCompletion { cleanup() }
-        emitter.onTimeout {
-            log.warn("SSE stream timed out for chatId=$chatId")
-            cleanup()
-        }
-        emitter.onError {
-            log.debug("SSE emitter error for chatId=$chatId: ${it.message}")
-            cleanup()
-        }
-
-        return emitter
     }
+
+    private fun askAssistant(id: ConversationId, userMessage: String, usageContext: TokenUsageContext): String {
+        val recap = recap(id, userMessage)
+        val reply = withTokenUsageContext(usageContext) {
+            retryLlmCall {
+                geminiAssistant.chat(id.memoryId, userMessage, UUID.randomUUID().toString(), now(), recap)
+            }
+        }
+        memoryStore.rememberTurn(id.memoryId, userMessage, reply)
+        return reply
+    }
+
+    private fun conversationId(usageContext: TokenUsageContext) =
+        ConversationId(usageContext.userId, Assistant.ABDIKVERRULANT)
+
+    private fun recap(id: ConversationId, userMessage: String): String =
+        memoryContextService.recap(id.memoryId, userMessage, geminiTokenizer)
+
+    private fun now(): String = LocalDateTime.now().toString()
 
     private fun userFacingStreamError(error: Throwable): String {
         val msg = error.message.orEmpty()

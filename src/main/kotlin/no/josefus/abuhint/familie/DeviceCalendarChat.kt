@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service
 import no.josefus.abuhint.controller.ChatController
 import no.josefus.abuhint.controller.clientPlatformOrDefault
 import no.josefus.abuhint.service.TokenUsageContext
-import no.josefus.abuhint.service.TokenUsageContextHolder
+import no.josefus.abuhint.service.withTokenUsageContext
 import org.springframework.web.bind.annotation.*
 import java.security.Principal
 import java.security.MessageDigest
@@ -158,20 +158,13 @@ class DeviceCalendarChatService(
                 )
                 mapOf("role" to "device", "action" to pending.action, "result" to normalizedResult)
             }
-            TokenUsageContextHolder.set(
-                TokenUsageContext(
-                    userId = userId,
-                    chatId = chatId,
-                    assistant = "FAMILIE",
-                    clientPlatform = clientPlatform,
-                ),
-            )
-            val decision = try {
+            val usageContext = TokenUsageContext(userId, chatId, assistant = "FAMILIE", clientPlatform = clientPlatform)
+            val decision = withTokenUsageContext(usageContext) {
                 assistant.respond(
                     json.writeValueAsString(session.transcript.takeLast(40) + input),
                     "${Instant.now()} (${zone.id})",
                 )
-            } finally { TokenUsageContextHolder.clear() }
+            }
             decision.action?.let(::validateAction)
             val messages = session.response.messages.toMutableList()
             val appended = mutableListOf<DeviceChatMessage>()

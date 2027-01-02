@@ -5,7 +5,6 @@ import dev.langchain4j.model.chat.listener.ChatModelListener
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext
 import dev.langchain4j.model.openai.OpenAiTokenUsage
-import no.josefus.abuhint.service.ChatIdContextHolder
 import no.josefus.abuhint.service.TokenUsageEntry
 import no.josefus.abuhint.service.TokenUsageContext
 import no.josefus.abuhint.service.TokenUsageContextHolder
@@ -29,11 +28,7 @@ class OpenAiTokenUsageListener(
         val usageContext = TokenUsageContextHolder.get()
         if (usageContext != null) {
             requestContext.attributes()[USAGE_CONTEXT_ATTR] = usageContext
-        }
-
-        val chatId = usageContext?.chatId ?: ChatIdContextHolder.get()
-        if (chatId != null) {
-            requestContext.attributes()[CHAT_ID_ATTR] = chatId
+            requestContext.attributes()[CHAT_ID_ATTR] = usageContext.chatId
         }
     }
 
