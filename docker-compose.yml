@@ -13,6 +13,11 @@ services:
       GCP_PROJECT_ID: ${GCP_PROJECT_ID}
       GCP_LOCATION: ${GCP_LOCATION}
 
+      # ── Personvernsjekk (Sliplane, EU) ───────────────────────────────────────
+      PRIVACY_CHECK_ENABLED: ${PRIVACY_CHECK_ENABLED:-false}
+      AI_SLIPLANE_API_KEY: ${AI_SLIPLANE_API_KEY:-}
+      AI_SLIPLANE_ABUHINT_CALENDAR: ${AI_SLIPLANE_ABUHINT_CALENDAR:-}
+
       # ── Pinecone ─────────────────────────────────────────────────────────────
       PINECONE_API_KEY: ${PINECONE_API_KEY}
 
